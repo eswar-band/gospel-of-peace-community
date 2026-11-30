@@ -31,7 +31,7 @@ Do not put credentials in shell history, logs, CI output or committed files. Con
 
 ## Run the RLS integration test
 
-Use a disposable PostgreSQL database with migrations already applied. The test connection must be able to SET ROLE gpc_app_runtime; it must not be the application runtime connection.
+Use a disposable PostgreSQL database with migrations already applied. The disposable test connection must have database-administrator/superuser privileges for fixture setup (the tables use FORCE ROW LEVEL SECURITY) and be able to SET ROLE gpc_app_runtime. Never use this elevated connection for the application runtime or against production.
 
 ~~~sh
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f platform/database/tests/rls-isolation.sql
