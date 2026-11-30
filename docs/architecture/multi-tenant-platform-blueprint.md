@@ -84,6 +84,10 @@ flowchart TB
 
 The backend should start as a **modular monolith**, not a microservice fleet.
 
+### Confirmed file-upload and storage decision — S3-compatible object storage
+
+The product owner approved an S3-compatible object-storage approach on 2026-11-30, with AWS S3 preferred subject to region, residency and provider-chain verification. The initial CMS allowlist is JPEG, PNG, WebP and PDF; SVG, executable, archive, HTML/JavaScript, office-document and direct audio/video uploads are excluded initially. Buckets are private by default; public delivery is explicit, and private access uses short-lived signed URLs. Uploads require server authorization, signature/content validation, quarantine/validation (and malware scanning where configured), tenant-scoped metadata, server-generated object keys, and audited cleanup/deletion. Enforce configurable per-tenant quotas and per-file limits server-side; exact numeric limits must be set before implementation. See [ADR-007: File uploads and object storage](decisions/ADR-007-file-uploads-and-storage.md).
+
 ### Confirmed tenant-domain decision — platform subdomains and custom domains
 
 The product owner accepted both platform-provided tenant subdomains and verified church-owned custom domains on 2026-11-30. A tenant can launch on its platform subdomain and connect a custom domain later. Hostnames must be normalized, unique, verified and active before resolving to a tenant; domain/Origin information is never a substitute for authentication or authorization. See [ADR-003: Tenant domain strategy](decisions/ADR-003-tenant-domains.md).
@@ -328,8 +332,10 @@ The platform supplies the page layout and permitted content fields. A Church Adm
 
 - Validate and sanitize rich text on the server.
 - Allow only approved content block types.
-- Validate image MIME type, size and dimensions.
-- Keep private uploads private and use short-lived signed access URLs.
+- Accept only the initial allowlist (JPEG, PNG, WebP and PDF); validate extension, declared MIME type and actual file signature/content, plus file size and image dimensions. Reject SVG and arbitrary/active file types.
+- Store bytes in S3-compatible object storage, not the Render service filesystem. Keep buckets private by default; use explicitly approved public delivery for public assets and short-lived signed URLs for private files.
+- Authorize uploads/downloads server-side, use server-generated object keys, quarantine pending files until validation (and configured malware scanning) passes, and enforce tenant-scoped metadata and object access.
+- Enforce configurable per-tenant quotas and per-file limits server-side. Define numeric launch limits before implementation; clean up abandoned uploads and apply retention/deletion controls.
 - Obtain appropriate consent before publishing identifiable people, especially children and vulnerable adults.
 - Do not store medical records, children's case files or other highly sensitive records in the general public CMS.
 
@@ -442,7 +448,9 @@ Theme and template manifests must be schema-validated. Do not execute tenant-sup
 | `content_pages` | id, tenant_id, page_key, slug, title, status, published_at | Tenant page content |
 | `content_sections` | id, tenant_id, page_id, section_key, block_type, content_json, sort_order | Typed page content blocks |
 | `content_revisions` | id, tenant_id, page_id, revision_no, snapshot, created_by | Content history |
-| `media_assets` | id, tenant_id, storage_key, mime_type, visibility, metadata | Uploaded images/files |
+| `media_assets` | id, tenant_id, storage_key, original_filename, mime_type, byte_size, visibility, validation_status, checksum, metadata, created_by, created_at, deleted_at | Tenant-owned uploaded assets; storage keys are server-generated and never treated as authorization |
+| `tenant_storage_usage` | tenant_id, bytes_used, bytes_reserved, calculated_at | Usage aggregate for quota enforcement; reconcile against object storage |
+| `media_upload_sessions` | id, tenant_id, media_asset_id, status, expires_at, completed_at | Short-lived upload lifecycle and abandoned-upload cleanup |
 | `content_media_links` | tenant_id, content_section_id, media_asset_id | Content-to-media relationships |
 
 Use typed content blocks with a versioned schema. Avoid storing executable HTML/JavaScript in `content_json`.
@@ -543,7 +551,9 @@ Use a versioned API. These are proposed routes, not implemented endpoints.
 - `PATCH /api/v1/admin/content/pages/:id`
 - `POST /api/v1/admin/content/pages/:id/publish`
 - `POST /api/v1/admin/content/pages/:id/restore/:revisionId`
-- `POST /api/v1/admin/media`
+- `POST /api/v1/admin/media/uploads` — authorize and initiate a constrained upload
+- `POST /api/v1/admin/media/uploads/:id/complete` — finalize, validate and record the uploaded object
+- `GET /api/v1/admin/media/:id/download` — authorize and issue short-lived access where permitted
 - `GET /api/v1/admin/features`
 - `POST /api/v1/admin/requests`
 - `GET /api/v1/admin/requests`
@@ -645,7 +655,8 @@ This is a target structure, not a requirement to move all current files immediat
 ### Phase 3 — CMS and admin dashboards
 - Build Super Admin tenant and design management.
 - Build Church Admin content management.
-- Implement media upload and validation.
+- Implement constrained object-storage uploads, file signature/type/size validation, quarantine and optional malware scanning.
+- Enforce per-tenant storage quotas and per-file limits; implement private signed access, cleanup and deletion lifecycle.
 - Implement direct publishing for existing templates.
 - Implement content revisions and restore.
 - Implement page/feature/design request workflows.
@@ -689,7 +700,9 @@ The platform is not ready for production until these checks pass:
 
 ### Tenant isolation
 - Tenant A cannot read, update, delete or enumerate Tenant B data.
-- Tenant A cannot access Tenant B media through guessed object keys or URLs.
+- Tenant A cannot access Tenant B media through guessed object keys or URLs; expired or replayed signed URLs do not grant access beyond their scope/lifetime.
+- Unsupported, spoofed, malformed and oversized files are rejected; concurrent uploads cannot exceed server-enforced quotas.
+- Storage credentials never appear in frontend bundles or repository files; staging and production storage access are separated.
 - Search, exports, background jobs and webhooks preserve tenant scope.
 - Missing tenant context fails closed.
 - Cross-tenant foreign-key relationships are rejected.
@@ -726,7 +739,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 4. **Custom domains — DECIDED (2026-11-30):** support both platform-provided subdomains and verified tenant-owned custom domains. See [ADR-003](decisions/ADR-003-tenant-domains.md).
 5. **Content languages — DECIDED (2026-11-30):** English and Telugu for launch, with tenant-configurable language enablement and a design that supports additional languages. English is the initial default/fallback. See [ADR-005](decisions/ADR-005-content-languages.md).
 6. **Privacy, data residency and compliance — BASELINE DECIDED (2026-11-30):** India-first production data location where supported and verified across the complete provider chain; data minimization, classification, purpose limitation and retention/deletion controls; legal/privacy review before production personal-data onboarding; separate approval gates for sensitive operational modules. Detailed legal applicability and controls must be confirmed with qualified advisers. See [ADR-006](decisions/ADR-006-privacy-data-residency-compliance.md).
-7. **File limits:** allowed media formats, upload sizes and retention.
+7. **File uploads and storage — DECIDED (2026-11-30):** S3-compatible object storage (AWS S3 preferred subject to region/residency verification); initial allowlist JPEG, PNG, WebP and PDF; private-by-default storage, short-lived signed access, server-side validation/quarantine, tenant-scoped metadata, configurable per-tenant quotas and per-file limits. Numeric limits must be set before implementation. See [ADR-007](decisions/ADR-007-file-uploads-and-storage.md).
 
 ---
 
