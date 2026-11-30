@@ -86,6 +86,10 @@ flowchart TB
 
 The backend should start as a **modular monolith**, not a microservice fleet.
 
+### Confirmed member-portal decision — shared tenant-aware member experience
+
+The product owner approved one shared, responsive member portal using the platform's global email/password identity and separate tenant memberships. Tenants may configure invitation-only or application-based registration; the safe initial default is that a membership application requires Church Admin approval before protected member access is granted. A user's membership, profile data, registrations and submissions remain separately scoped to each church. The portal supports permitted profile management, member-only content, enabled event registration, prayer and volunteer submissions, and the shared notification inbox. Public content remains accessible without login where intended. Every protected operation enforces active membership, record ownership, tenant isolation and feature enablement server-side. See [ADR-011: Member portal architecture](decisions/ADR-011-member-portal-architecture.md).
+
 ### Confirmed admin-dashboard decision — one shared role-aware application
 
 The product owner approved one shared admin application and codebase with distinct Super Admin and Church Admin experiences. The application reuses common UI components while separating navigation, dashboards and workflows by role. Super Admin receives platform-scoped controls; Church Admin remains bound to its authorized tenant. The browser's role-aware UI is not a security boundary: every route and API operation must enforce server-side authentication, tenant scope, granular permissions and record ownership. Cross-tenant support access, if introduced, must be explicit, reason-recorded, time-limited and audited; implicit impersonation is prohibited. The initial admin experience may live in the same frontend application/deployment. See [ADR-010: Admin dashboard architecture](decisions/ADR-010-admin-dashboard-architecture.md).
@@ -757,6 +761,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 8. **Email delivery — DECIDED (2026-11-30):** AWS SES preferred behind a replaceable provider adapter for transactional email; verified sending domains with SPF/DKIM/DMARC; queued delivery, retries, bounce/complaint and suppression handling; tenant-aware approved sender identities; bulk marketing email excluded initially. Confirm provider region and subprocessors against the India-first baseline. See [ADR-008](decisions/ADR-008-email-delivery.md).
 9. **Notifications — DECIDED (2026-11-30):** tenant-scoped in-app inbox for members and administrators, with email for selected important alerts through ADR-008; read/unread state, user preferences, deduplication and delivery tracking; sensitive details remain behind authenticated access; push notifications deferred. See [ADR-009](decisions/ADR-009-notifications.md).
 10. **Admin dashboard — DECIDED (2026-11-30):** one shared admin application with distinct Super Admin and Church Admin experiences, shared UI components and server-enforced role/tenant authorization; explicit audited cross-tenant support only. See [ADR-010](decisions/ADR-010-admin-dashboard-architecture.md).
+11. **Member portal — DECIDED (2026-11-30):** one shared tenant-aware member portal; global identity with separate tenant memberships; configurable invitation/application registration with Church Admin approval as the safe initial default; member self-service and enabled member features enforced by server-side tenant authorization. See [ADR-011](decisions/ADR-011-member-portal-architecture.md).
 
 ---
 
