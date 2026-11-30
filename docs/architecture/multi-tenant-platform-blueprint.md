@@ -92,6 +92,10 @@ The product owner accepted both platform-provided tenant subdomains and verified
 
 The product owner accepted built-in email/password authentication on 2026-11-30. Use established security libraries, email verification, secure server-managed sessions, password reset, rate limiting and mandatory MFA for Super Admin. Authentication proves identity; tenant membership and granular permissions are separately enforced by the API. Keep the design open to adding an external identity provider later. See [ADR-002: Initial authentication approach](decisions/ADR-002-authentication.md).
 
+### Confirmed privacy and data-residency baseline
+
+The product owner approved an India-first production data-residency target, subject to verification that every selected provider service and subprocessor supports the required location. Apply data minimization, purpose limitation, data classification, defined retention/deletion, least-privilege access and privacy reviews. Complete applicable legal/privacy review before production personal-data onboarding; child, healthcare, financial and other high-risk operational modules require separate security, privacy and legal approval before launch. This is an architectural baseline, not a compliance certification. See [ADR-006: Privacy, data residency and compliance](decisions/ADR-006-privacy-data-residency-compliance.md).
+
 ### Confirmed content-language decision — English and Telugu
 
 The product owner approved English and Telugu as the initial supported content languages on 2026-11-30. English is the initial default/fallback; tenants can configure enabled languages and their default. Use BCP 47 language tags, preserve Unicode end-to-end, associate translations with stable content entities, and make translation availability explicit. Design for additional languages without separate application copies. See [ADR-005: Initial content languages](decisions/ADR-005-content-languages.md).
@@ -506,7 +510,10 @@ RLS is defense in depth, not a substitute for application authorization. Policie
 - Prayer requests may be confidential and require restricted access.
 - Children and vulnerable-person records require strict minimization and consent controls.
 - Healthcare records must not be added to the general CMS or ordinary member profile tables.
-- Apply retention and deletion policies based on data type and applicable law.
+- Classify data (public, internal, personal, sensitive/restricted) and apply access, storage, logging, export and retention controls accordingly.
+- Define retention and deletion policies by data category and applicable legal/operational requirements; include backups and third-party processors.
+- Prefer India-based production hosting where all required provider services support it; verify database, backups, object storage, logs, email and subprocessors rather than assuming residency from the application region alone.
+- Keep real production personal data out of development and test environments; use synthetic or appropriately anonymized data.
 
 ---
 
@@ -718,7 +725,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 3. **Tenant billing — DECIDED (2026-11-30):** build versioned plans, tenant plan assignments and server-enforced entitlements/limits, but do not collect payments or integrate a payment gateway in the initial release. See [ADR-004](decisions/ADR-004-subscription-ready-billing.md).
 4. **Custom domains — DECIDED (2026-11-30):** support both platform-provided subdomains and verified tenant-owned custom domains. See [ADR-003](decisions/ADR-003-tenant-domains.md).
 5. **Content languages — DECIDED (2026-11-30):** English and Telugu for launch, with tenant-configurable language enablement and a design that supports additional languages. English is the initial default/fallback. See [ADR-005](decisions/ADR-005-content-languages.md).
-6. **Data residency and compliance:** applicable privacy, child-protection, healthcare and financial requirements for operating locations.
+6. **Privacy, data residency and compliance — BASELINE DECIDED (2026-11-30):** India-first production data location where supported and verified across the complete provider chain; data minimization, classification, purpose limitation and retention/deletion controls; legal/privacy review before production personal-data onboarding; separate approval gates for sensitive operational modules. Detailed legal applicability and controls must be confirmed with qualified advisers. See [ADR-006](decisions/ADR-006-privacy-data-residency-compliance.md).
 7. **File limits:** allowed media formats, upload sizes and retention.
 
 ---
