@@ -19,6 +19,21 @@ INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, action, resource_ty
  ('20000000-0000-4000-8000-000000000025', '20000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000022', 'test.created', 'test', 'success');
 
 SET LOCAL ROLE gpc_app_runtime;
+DO $
+DECLARE bypass_rls boolean; superuser boolean;
+BEGIN
+  SELECT rolbypassrls, rolsuper INTO bypass_rls, superuser
+  FROM pg_roles WHERE rolname = current_user;
+  IF bypass_rls OR superuser THEN
+    RAISE EXCEPTION 'Runtime role must not be superuser or have BYPASSRLS';
+  END IF;
+  IF has_table_privilege(current_user, 'public.users', 'SELECT')
+     OR has_table_privilege(current_user, 'public.platform_user_roles', 'SELECT')
+     OR has_table_privilege(current_user, 'public.user_sessions', 'SELECT') THEN
+    RAISE EXCEPTION 'Runtime role has premature broad access to identity/session tables';
+  END IF;
+END
+$;
 SELECT set_config('app.tenant_id', '', true);
 DO $$
 DECLARE n integer;
