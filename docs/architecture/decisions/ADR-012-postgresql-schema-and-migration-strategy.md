@@ -17,11 +17,11 @@ Adopt a **SQL-first, version-controlled migration strategy**. Keep database chan
 
 ### Migration files and ownership
 
-- Store ordered migration files under `platform/database/migrations/`, with a stable sequence or timestamp prefix and descriptive name (for example, `0001_create_platform_foundation.sql`).
+- Store ordered Flyway SQL migration files under `platform/database/migrations/`, using `V<version>__<description>.sql` naming (for example, `V0001__platform_foundation.sql`).
 - Each migration contains the SQL required for one coherent schema change. Include constraints, indexes, grants and associated RLS policies in the same migration where they form one security boundary.
 - Applied migrations are immutable. Correct mistakes with a new forward migration; do not edit an already-applied migration or rely on automatic destructive rollback in production.
-- Maintain a migration-history table recording migration identifier, checksum, application time and execution metadata. Fail safely if an already-applied migration's checksum changes.
-- Use a single migration runner and a database-level lock/advisory lock so concurrent deploys cannot apply the same migration simultaneously. The concrete runner/library is an implementation choice to confirm when the Node.js/TypeScript backend is scaffolded.
+- Use **Flyway Community Edition** as the migration runner. Its schema history records applied versions and checksums, validates migration drift, and coordinates concurrent migration attempts. Pin an exact reviewed Flyway patch version in CI and deployment configuration; do not use floating production image tags.
+- Provision the restricted `gpc_app_runtime` NOLOGIN group role separately through database administration before applying migrations. Keep the Flyway migration credential separate from the web application's runtime credential.
 - Application startup must not automatically run schema migrations. Run migrations as an explicit, controlled deployment step using a dedicated migration credential.
 
 ### Schema design and tenant relationships
@@ -63,7 +63,7 @@ Adopt a **SQL-first, version-controlled migration strategy**. Keep database chan
 ### Trade-offs
 - SQL migrations require disciplined review and database expertise.
 - Migration execution, locking, checksum verification and recovery procedures must be implemented and operated.
-- The exact migration runner and numeric operational timeouts remain implementation decisions.
+- Exact Flyway patch version, deployment integration, and numeric operational timeouts remain implementation decisions.
 
 ## Acceptance criteria
 
