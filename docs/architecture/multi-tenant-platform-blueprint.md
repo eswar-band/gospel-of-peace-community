@@ -86,6 +86,10 @@ flowchart TB
 
 The backend should start as a **modular monolith**, not a microservice fleet.
 
+### Confirmed admin-dashboard decision — one shared role-aware application
+
+The product owner approved one shared admin application and codebase with distinct Super Admin and Church Admin experiences. The application reuses common UI components while separating navigation, dashboards and workflows by role. Super Admin receives platform-scoped controls; Church Admin remains bound to its authorized tenant. The browser's role-aware UI is not a security boundary: every route and API operation must enforce server-side authentication, tenant scope, granular permissions and record ownership. Cross-tenant support access, if introduced, must be explicit, reason-recorded, time-limited and audited; implicit impersonation is prohibited. The initial admin experience may live in the same frontend application/deployment. See [ADR-010: Admin dashboard architecture](decisions/ADR-010-admin-dashboard-architecture.md).
+
 ### Confirmed notification decision — in-app inbox with email for important alerts
 
 The product owner approved an in-app notification experience for members and administrators, with email used as a delivery channel for important alerts. Notifications are tenant-scoped, addressed to an authorized user/membership, and governed by event-category preferences and platform security requirements. The initial release includes an in-app inbox with unread/read state and email delivery for selected important events through the ADR-008 email service. Avoid sending sensitive prayer, child, healthcare or other restricted content in email; direct users to authenticated application pages. Push notifications are deferred. See [ADR-009: Notifications](decisions/ADR-009-notifications.md).
@@ -752,6 +756,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 7. **File uploads and storage — DECIDED (2026-11-30):** S3-compatible object storage (AWS S3 preferred subject to region/residency verification); initial allowlist JPEG, PNG, WebP and PDF; private-by-default storage, short-lived signed access, server-side validation/quarantine, tenant-scoped metadata, configurable per-tenant quotas and per-file limits. Numeric limits must be set before implementation. See [ADR-007](decisions/ADR-007-file-uploads-and-storage.md).
 8. **Email delivery — DECIDED (2026-11-30):** AWS SES preferred behind a replaceable provider adapter for transactional email; verified sending domains with SPF/DKIM/DMARC; queued delivery, retries, bounce/complaint and suppression handling; tenant-aware approved sender identities; bulk marketing email excluded initially. Confirm provider region and subprocessors against the India-first baseline. See [ADR-008](decisions/ADR-008-email-delivery.md).
 9. **Notifications — DECIDED (2026-11-30):** tenant-scoped in-app inbox for members and administrators, with email for selected important alerts through ADR-008; read/unread state, user preferences, deduplication and delivery tracking; sensitive details remain behind authenticated access; push notifications deferred. See [ADR-009](decisions/ADR-009-notifications.md).
+10. **Admin dashboard — DECIDED (2026-11-30):** one shared admin application with distinct Super Admin and Church Admin experiences, shared UI components and server-enforced role/tenant authorization; explicit audited cross-tenant support only. See [ADR-010](decisions/ADR-010-admin-dashboard-architecture.md).
 
 ---
 
