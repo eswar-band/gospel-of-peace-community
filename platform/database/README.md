@@ -16,7 +16,7 @@ Use **Flyway Community Edition** as the SQL-first migration runner. It provides 
 
 As a database administrator, execute bootstrap/001_create_runtime_role.sql once in each environment before applying migrations. Then grant the environment-specific application login membership in gpc_app_runtime using the platform's secret-management process. Do not commit login passwords or connection strings.
 
-The runtime group is NOLOGIN, is not a table owner, and has no superuser, role-creation, database-creation or RLS-bypass capability. The migration credential owns schema objects and is kept separate from the web service.
+The runtime group is NOLOGIN, is not a table owner, and has no superuser, role-creation, database-creation or RLS-bypass capability. The migration credential owns schema objects and is kept separate from the web service. The first migration deliberately withholds direct runtime access to global users, platform role assignments and session rows until a narrowly scoped authentication/session access path is implemented and reviewed.
 
 ## Apply migrations
 
