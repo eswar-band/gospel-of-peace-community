@@ -27,6 +27,7 @@ The initial architecture is a **modular monolith** with a tenant-aware backend a
 | New features | Church Admin submits a request; Super Admin evaluates, prioritizes and manages platform delivery |
 | Initial charity scope | Reusable static information pages with dynamic content managed by Church Admin |
 | Data isolation | Tenant-scoped authorization plus PostgreSQL Row-Level Security (RLS) as defense in depth |
+| Email delivery | AWS SES preferred for transactional email, behind a replaceable provider adapter; queued delivery, authenticated sending domains and tenant-aware templates |
 
 These decisions are the baseline for the first release. The subscription-ready billing and initial content-language decisions are recorded in ADR-004 and ADR-005. Any later change should be recorded as an architecture decision rather than silently changing the rules.
 
@@ -83,6 +84,10 @@ flowchart TB
 - **Deployment:** separate frontend and API services if needed, with managed PostgreSQL and object storage. Keep secrets in the deployment secret manager.
 
 The backend should start as a **modular monolith**, not a microservice fleet.
+
+### Confirmed email-delivery decision — transactional email via AWS SES
+
+The product owner approved AWS SES as the preferred initial transactional email provider on 2026-11-30, behind a replaceable provider adapter. Initial messages include account verification, password resets, security alerts and tenant-authorized member/church-admin notifications. Sending domains must be verified and configured with SPF, DKIM and DMARC. Use queued delivery with bounded retries, bounce/complaint processing, suppression handling and delivery-event logs. Tenant-aware templates and sender identities must be constrained to verified/approved domains; platform security and deliverability controls remain centrally managed. Bulk newsletters and promotional campaigns are out of scope for the initial transactional system. Provider region and the complete email processing/subprocessor chain must be checked against the India-first privacy and data-residency baseline before production use. See [ADR-008: Email delivery](decisions/ADR-008-email-delivery.md).
 
 ### Confirmed file-upload and storage decision — S3-compatible object storage
 
@@ -740,6 +745,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 5. **Content languages — DECIDED (2026-11-30):** English and Telugu for launch, with tenant-configurable language enablement and a design that supports additional languages. English is the initial default/fallback. See [ADR-005](decisions/ADR-005-content-languages.md).
 6. **Privacy, data residency and compliance — BASELINE DECIDED (2026-11-30):** India-first production data location where supported and verified across the complete provider chain; data minimization, classification, purpose limitation and retention/deletion controls; legal/privacy review before production personal-data onboarding; separate approval gates for sensitive operational modules. Detailed legal applicability and controls must be confirmed with qualified advisers. See [ADR-006](decisions/ADR-006-privacy-data-residency-compliance.md).
 7. **File uploads and storage — DECIDED (2026-11-30):** S3-compatible object storage (AWS S3 preferred subject to region/residency verification); initial allowlist JPEG, PNG, WebP and PDF; private-by-default storage, short-lived signed access, server-side validation/quarantine, tenant-scoped metadata, configurable per-tenant quotas and per-file limits. Numeric limits must be set before implementation. See [ADR-007](decisions/ADR-007-file-uploads-and-storage.md).
+8. **Email delivery — DECIDED (2026-11-30):** AWS SES preferred behind a replaceable provider adapter for transactional email; verified sending domains with SPF/DKIM/DMARC; queued delivery, retries, bounce/complaint and suppression handling; tenant-aware approved sender identities; bulk marketing email excluded initially. Confirm provider region and subprocessors against the India-first baseline. See [ADR-008](decisions/ADR-008-email-delivery.md).
 
 ---
 
