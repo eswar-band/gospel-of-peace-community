@@ -433,6 +433,9 @@ A request may also be `Rejected` or `On Hold`, with a reason. Request status doe
 
 This is a logical schema blueprint, not an executable migration. Exact column types, indexes, constraints and RLS policies must be reviewed and tested before production.
 
+
+**Schema and migration governance:** The table list above is a logical model only. PostgreSQL DDL, constraints, indexes, tenant-scoped foreign keys and RLS policies must be delivered through ordered, version-controlled SQL migrations. Apply the expand-and-contract approach for production changes, validate migrations against disposable PostgreSQL databases in CI, and treat RLS/tenant-isolation tests as release gates. See [ADR-012: PostgreSQL schema and migration strategy](decisions/ADR-012-postgresql-schema-and-migration-strategy.md).
+
 ### 10.1 Identity and tenancy
 
 | Table | Important fields | Purpose |
@@ -762,6 +765,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 9. **Notifications — DECIDED (2026-11-30):** tenant-scoped in-app inbox for members and administrators, with email for selected important alerts through ADR-008; read/unread state, user preferences, deduplication and delivery tracking; sensitive details remain behind authenticated access; push notifications deferred. See [ADR-009](decisions/ADR-009-notifications.md).
 10. **Admin dashboard — DECIDED (2026-11-30):** one shared admin application with distinct Super Admin and Church Admin experiences, shared UI components and server-enforced role/tenant authorization; explicit audited cross-tenant support only. See [ADR-010](decisions/ADR-010-admin-dashboard-architecture.md).
 11. **Member portal — DECIDED (2026-11-30):** one shared tenant-aware member portal; global identity with separate tenant memberships; configurable invitation/application registration with Church Admin approval as the safe initial default; member self-service and enabled member features enforced by server-side tenant authorization. See [ADR-011](decisions/ADR-011-member-portal-architecture.md).
+12. **PostgreSQL schema and migrations — DECIDED (2026-11-30):** SQL-first, ordered, immutable migration files; reviewed constraints/indexes and tenant-aware foreign keys; RLS policies deployed with the schema; CI migration and isolation tests; expand-and-contract production rollout; no manual production schema edits. Select the concrete migration runner before backend implementation. See [ADR-012](decisions/ADR-012-postgresql-schema-and-migration-strategy.md).
 
 ---
 
@@ -777,5 +781,6 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 8. Prefer a modular monolith until measured scale justifies service extraction.
 9. Security, privacy, accessibility and tenant isolation are release requirements, not later enhancements.
 10. Migrate the existing website incrementally; avoid a disruptive rewrite.
+11. Treat schema changes, RLS policies and tenant-isolation tests as one versioned release unit.
 
 **End of blueprint.**
