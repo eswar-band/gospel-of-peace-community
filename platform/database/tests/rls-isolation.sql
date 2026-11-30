@@ -1,0 +1,78 @@
+\set ON_ERROR_STOP on
+BEGIN;
+
+INSERT INTO public.tenants (id, name, slug, status) VALUES
+ ('10000000-0000-4000-8000-000000000001', 'Tenant A', 'tenant-a', 'active'),
+ ('20000000-0000-4000-8000-000000000002', 'Tenant B', 'tenant-b', 'active');
+INSERT INTO public.users (id, email, email_normalized, status) VALUES
+ ('10000000-0000-4000-8000-000000000011', 'a@example.test', 'a@example.test', 'active'),
+ ('20000000-0000-4000-8000-000000000022', 'b@example.test', 'b@example.test', 'active');
+INSERT INTO public.tenant_domains
+ (id, tenant_id, hostname, domain_type, verification_status, lifecycle_status, is_primary, verified_at) VALUES
+ ('10000000-0000-4000-8000-000000000012', '10000000-0000-4000-8000-000000000001', 'a.example.test', 'custom_domain', 'verified', 'active', true, now()),
+ ('20000000-0000-4000-8000-000000000023', '20000000-0000-4000-8000-000000000002', 'b.example.test', 'custom_domain', 'verified', 'active', true, now());
+INSERT INTO public.tenant_memberships (id, tenant_id, user_id, role_key, status) VALUES
+ ('10000000-0000-4000-8000-000000000013', '10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000011', 'member', 'active'),
+ ('20000000-0000-4000-8000-000000000024', '20000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000022', 'member', 'active');
+INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, action, resource_type, outcome) VALUES
+ ('10000000-0000-4000-8000-000000000014', '10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000011', 'test.created', 'test', 'success'),
+ ('20000000-0000-4000-8000-000000000025', '20000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000022', 'test.created', 'test', 'success');
+
+SET LOCAL ROLE gpc_app_runtime;
+SELECT set_config('app.tenant_id', '', true);
+DO $$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n FROM public.tenant_memberships;
+  IF n <> 0 THEN RAISE EXCEPTION 'Expected no memberships without tenant context; got %', n; END IF;
+  SELECT count(*) INTO n FROM public.audit_logs;
+  IF n <> 0 THEN RAISE EXCEPTION 'Expected no audit rows without tenant context'; END IF;
+END
+$$;
+
+SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true);
+DO $$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n FROM public.tenant_memberships;
+  IF n <> 1 THEN RAISE EXCEPTION 'Tenant A expected one membership, got %', n; END IF;
+  SELECT count(*) INTO n FROM public.audit_logs;
+  IF n <> 1 THEN RAISE EXCEPTION 'Tenant A expected one audit row, got %', n; END IF;
+END
+$$;
+
+UPDATE public.tenant_memberships SET status = 'suspended'
+WHERE id = '20000000-0000-4000-8000-000000000024';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.tenant_memberships
+             WHERE id = '20000000-0000-4000-8000-000000000024') THEN
+    RAISE EXCEPTION 'Tenant A was able to see Tenant B membership';
+  END IF;
+END
+$$;
+
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.tenant_memberships (id, tenant_id, user_id, role_key, status)
+    VALUES ('30000000-0000-4000-8000-000000000033',
+            '20000000-0000-4000-8000-000000000002',
+            '20000000-0000-4000-8000-000000000022', 'member', 'active');
+    RAISE EXCEPTION 'Cross-tenant insert unexpectedly succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END
+$$;
+
+SELECT set_config('app.tenant_id', '', true);
+DO $$
+DECLARE n integer;
+BEGIN
+  SELECT count(*) INTO n FROM public.tenant_domains;
+  IF n <> 2 THEN RAISE EXCEPTION 'Resolver expected two active verified domains, got %', n; END IF;
+END
+$$;
+
+ROLLBACK;
