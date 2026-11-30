@@ -144,6 +144,9 @@ CREATE POLICY tenant_domains_tenant_write ON public.tenant_domains FOR ALL
     WITH CHECK (tenant_id::text = NULLIF(current_setting('app.tenant_id', true), ''));
 
 GRANT USAGE ON SCHEMA public TO gpc_app_runtime;
-GRANT SELECT ON public.tenants, public.users, public.tenant_domains TO gpc_app_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.tenant_memberships, public.user_sessions TO gpc_app_runtime;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT SELECT ON public.tenants, public.tenant_domains TO gpc_app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.tenant_memberships TO gpc_app_runtime;
+-- No direct runtime grants on global users, platform_user_roles or user_sessions yet.
+-- Add narrowly scoped identity/session access after the authentication query path is implemented and reviewed.
 GRANT SELECT, INSERT ON public.audit_logs TO gpc_app_runtime;
