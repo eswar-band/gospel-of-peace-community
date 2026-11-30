@@ -28,6 +28,7 @@ The initial architecture is a **modular monolith** with a tenant-aware backend a
 | Initial charity scope | Reusable static information pages with dynamic content managed by Church Admin |
 | Data isolation | Tenant-scoped authorization plus PostgreSQL Row-Level Security (RLS) as defense in depth |
 | Email delivery | AWS SES preferred for transactional email, behind a replaceable provider adapter; queued delivery, authenticated sending domains and tenant-aware templates |
+| Notifications | In-app notifications as the primary inbox, with email for important alerts; user preferences and tenant-scoped delivery; push deferred |
 
 These decisions are the baseline for the first release. The subscription-ready billing and initial content-language decisions are recorded in ADR-004 and ADR-005. Any later change should be recorded as an architecture decision rather than silently changing the rules.
 
@@ -84,6 +85,10 @@ flowchart TB
 - **Deployment:** separate frontend and API services if needed, with managed PostgreSQL and object storage. Keep secrets in the deployment secret manager.
 
 The backend should start as a **modular monolith**, not a microservice fleet.
+
+### Confirmed notification decision — in-app inbox with email for important alerts
+
+The product owner approved an in-app notification experience for members and administrators, with email used as a delivery channel for important alerts. Notifications are tenant-scoped, addressed to an authorized user/membership, and governed by event-category preferences and platform security requirements. The initial release includes an in-app inbox with unread/read state and email delivery for selected important events through the ADR-008 email service. Avoid sending sensitive prayer, child, healthcare or other restricted content in email; direct users to authenticated application pages. Push notifications are deferred. See [ADR-009: Notifications](decisions/ADR-009-notifications.md).
 
 ### Confirmed email-delivery decision — transactional email via AWS SES
 
@@ -746,6 +751,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 6. **Privacy, data residency and compliance — BASELINE DECIDED (2026-11-30):** India-first production data location where supported and verified across the complete provider chain; data minimization, classification, purpose limitation and retention/deletion controls; legal/privacy review before production personal-data onboarding; separate approval gates for sensitive operational modules. Detailed legal applicability and controls must be confirmed with qualified advisers. See [ADR-006](decisions/ADR-006-privacy-data-residency-compliance.md).
 7. **File uploads and storage — DECIDED (2026-11-30):** S3-compatible object storage (AWS S3 preferred subject to region/residency verification); initial allowlist JPEG, PNG, WebP and PDF; private-by-default storage, short-lived signed access, server-side validation/quarantine, tenant-scoped metadata, configurable per-tenant quotas and per-file limits. Numeric limits must be set before implementation. See [ADR-007](decisions/ADR-007-file-uploads-and-storage.md).
 8. **Email delivery — DECIDED (2026-11-30):** AWS SES preferred behind a replaceable provider adapter for transactional email; verified sending domains with SPF/DKIM/DMARC; queued delivery, retries, bounce/complaint and suppression handling; tenant-aware approved sender identities; bulk marketing email excluded initially. Confirm provider region and subprocessors against the India-first baseline. See [ADR-008](decisions/ADR-008-email-delivery.md).
+9. **Notifications — DECIDED (2026-11-30):** tenant-scoped in-app inbox for members and administrators, with email for selected important alerts through ADR-008; read/unread state, user preferences, deduplication and delivery tracking; sensitive details remain behind authenticated access; push notifications deferred. See [ADR-009](decisions/ADR-009-notifications.md).
 
 ---
 
