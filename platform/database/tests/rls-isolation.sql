@@ -19,7 +19,7 @@ INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, action, resource_ty
  ('20000000-0000-4000-8000-000000000025', '20000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000022', 'test.created', 'test', 'success');
 
 SET LOCAL ROLE gpc_app_runtime;
-DO $
+DO $$
 DECLARE bypass_rls boolean; superuser boolean;
 BEGIN
   SELECT rolbypassrls, rolsuper INTO bypass_rls, superuser
@@ -33,7 +33,7 @@ BEGIN
     RAISE EXCEPTION 'Runtime role has premature broad access to identity/session tables';
   END IF;
 END
-$;
+$$;
 SELECT set_config('app.tenant_id', '', true);
 DO $$
 DECLARE n integer;
