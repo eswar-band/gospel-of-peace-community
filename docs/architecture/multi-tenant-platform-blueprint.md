@@ -84,6 +84,10 @@ flowchart TB
 
 The backend should start as a **modular monolith**, not a microservice fleet.
 
+### Confirmed authentication decision — built-in email/password
+
+The product owner accepted built-in email/password authentication on 2026-11-30. Use established security libraries, email verification, secure server-managed sessions, password reset, rate limiting and mandatory MFA for Super Admin. Authentication proves identity; tenant membership and granular permissions are separately enforced by the API. Keep the design open to adding an external identity provider later. See [ADR-002: Initial authentication approach](decisions/ADR-002-authentication.md).
+
 ### Confirmed hosting decision — Render
 
 The product owner selected Render on 2026-11-30. The initial deployment topology is a Render Static Site for the public frontend, a Node.js/TypeScript Render Web Service for the API, and Render PostgreSQL. Keep the API and database in the same region and use Render's private network for database connectivity. Use S3-compatible object storage for uploaded media rather than local service storage. Use a Render Background Worker only when asynchronous jobs are introduced. Keep staging and production resources and credentials separate.
@@ -694,7 +698,7 @@ The platform is not ready for production until these checks pass:
 These are not blockers for the blueprint, but they should be confirmed before building the corresponding systems:
 
 1. **Hosting — DECIDED (2026-11-30):** Render for the frontend, API and PostgreSQL; S3-compatible object storage for uploaded media. See [ADR-001](decisions/ADR-001-render-hosting.md).
-2. **Identity:** local email/password, external identity provider, or both; MFA policy for Super Admin.
+2. **Identity — DECIDED (2026-11-30):** built-in email/password using established security libraries; secure sessions, email verification, password reset and mandatory Super Admin MFA. See [ADR-002](decisions/ADR-002-authentication.md).
 3. **Tenant billing:** whether subscriptions and plan limits are in the first release.
 4. **Custom domains:** whether each tenant gets a platform subdomain, a custom domain, or both.
 5. **Content languages:** initial supported languages and translation workflow.
