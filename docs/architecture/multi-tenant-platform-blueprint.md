@@ -28,7 +28,7 @@ The initial architecture is a **modular monolith** with a tenant-aware backend a
 | Initial charity scope | Reusable static information pages with dynamic content managed by Church Admin |
 | Data isolation | Tenant-scoped authorization plus PostgreSQL Row-Level Security (RLS) as defense in depth |
 
-These decisions are the baseline for the first release. The subscription-ready billing decision is recorded in ADR-004. Any later change should be recorded as an architecture decision rather than silently changing the rules.
+These decisions are the baseline for the first release. The subscription-ready billing and initial content-language decisions are recorded in ADR-004 and ADR-005. Any later change should be recorded as an architecture decision rather than silently changing the rules.
 
 ---
 
@@ -91,6 +91,10 @@ The product owner accepted both platform-provided tenant subdomains and verified
 ### Confirmed authentication decision — built-in email/password
 
 The product owner accepted built-in email/password authentication on 2026-11-30. Use established security libraries, email verification, secure server-managed sessions, password reset, rate limiting and mandatory MFA for Super Admin. Authentication proves identity; tenant membership and granular permissions are separately enforced by the API. Keep the design open to adding an external identity provider later. See [ADR-002: Initial authentication approach](decisions/ADR-002-authentication.md).
+
+### Confirmed content-language decision — English and Telugu
+
+The product owner approved English and Telugu as the initial supported content languages on 2026-11-30. English is the initial default/fallback; tenants can configure enabled languages and their default. Use BCP 47 language tags, preserve Unicode end-to-end, associate translations with stable content entities, and make translation availability explicit. Design for additional languages without separate application copies. See [ADR-005: Initial content languages](decisions/ADR-005-content-languages.md).
 
 ### Confirmed billing decision — subscription-ready, no initial payment collection
 
@@ -713,7 +717,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 2. **Identity — DECIDED (2026-11-30):** built-in email/password using established security libraries; secure sessions, email verification, password reset and mandatory Super Admin MFA. See [ADR-002](decisions/ADR-002-authentication.md).
 3. **Tenant billing — DECIDED (2026-11-30):** build versioned plans, tenant plan assignments and server-enforced entitlements/limits, but do not collect payments or integrate a payment gateway in the initial release. See [ADR-004](decisions/ADR-004-subscription-ready-billing.md).
 4. **Custom domains — DECIDED (2026-11-30):** support both platform-provided subdomains and verified tenant-owned custom domains. See [ADR-003](decisions/ADR-003-tenant-domains.md).
-5. **Content languages:** initial supported languages and translation workflow.
+5. **Content languages — DECIDED (2026-11-30):** English and Telugu for launch, with tenant-configurable language enablement and a design that supports additional languages. English is the initial default/fallback. See [ADR-005](decisions/ADR-005-content-languages.md).
 6. **Data residency and compliance:** applicable privacy, child-protection, healthcare and financial requirements for operating locations.
 7. **File limits:** allowed media formats, upload sizes and retention.
 
