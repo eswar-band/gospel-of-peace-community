@@ -1,0 +1,98 @@
+
+name: PostgreSQL Integration Tests
+
+on:
+  push:
+    branches:
+      - feature/multi-tenant-architecture
+    paths:
+      - 'platform/database/**'
+      - '.github/workflows/postgresql-integration-tests.yml'
+
+  pull_request:
+    branches:
+      - feature/multi-tenant-architecture
+    paths:
+      - 'platform/database/**'
+      - '.github/workflows/postgresql-integration-tests.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-integration-tests:
+    name: Migration and RLS Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: gpc_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d gpc_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGDATABASE: gpc_test
+      PGUSER: postgres
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Install Flyway
+        run: |
+          curl -fsSL \
+            https://download.red-gate.com/maven/release/com/redgate/flyway/flyway-commandline/13.13.0/flyway-commandline-13.13.0-linux-x64.tar.gz \
+            | tar -xz
+
+          echo "$PWD/flyway-13.13.0" >> "$GITHUB_PATH"
+
+      - name: Verify PostgreSQL connection
+        run: |
+          pg_isready -h localhost -p 5432 -U postgres
+
+      - name: Create restricted runtime role
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f platform/database/bootstrap/001_create_runtime_role.sql
+
+      - name: Apply database migrations
+        run: |
+          flyway \
+            -url="jdbc:postgresql://localhost:5432/gpc_test" \
+            -user="$PGUSER" \
+            -password="$PGPASSWORD" \
+            -locations="filesystem:platform/database/migrations" \
+            migrate
+
+      - name: Validate migrations
+        run: |
+          flyway \
+            -url="jdbc:postgresql://localhost:5432/gpc_test" \
+            -user="$PGUSER" \
+            -password="$PGPASSWORD" \
+            -locations="filesystem:platform/database/migrations" \
+            validate
+
+      - name: Run RLS tenant isolation tests
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f platform/database/tests/rls-isolation.sql
