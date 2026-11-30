@@ -28,7 +28,7 @@ The initial architecture is a **modular monolith** with a tenant-aware backend a
 | Initial charity scope | Reusable static information pages with dynamic content managed by Church Admin |
 | Data isolation | Tenant-scoped authorization plus PostgreSQL Row-Level Security (RLS) as defense in depth |
 
-These decisions are the baseline for the first release. Any later change should be recorded as an architecture decision rather than silently changing the rules.
+These decisions are the baseline for the first release. The subscription-ready billing decision is recorded in ADR-004. Any later change should be recorded as an architecture decision rather than silently changing the rules.
 
 ---
 
@@ -91,6 +91,10 @@ The product owner accepted both platform-provided tenant subdomains and verified
 ### Confirmed authentication decision — built-in email/password
 
 The product owner accepted built-in email/password authentication on 2026-11-30. Use established security libraries, email verification, secure server-managed sessions, password reset, rate limiting and mandatory MFA for Super Admin. Authentication proves identity; tenant membership and granular permissions are separately enforced by the API. Keep the design open to adding an external identity provider later. See [ADR-002: Initial authentication approach](decisions/ADR-002-authentication.md).
+
+### Confirmed billing decision — subscription-ready, no initial payment collection
+
+The product owner approved a subscription-ready foundation on 2026-11-30. Define versioned plans, tenant plan assignments and server-enforced entitlements/limits, with initial plan assignment managed by Super Admin. Do not collect payments or integrate a payment gateway in the initial release. Keep plan entitlements separate from feature release, tenant feature enablement and user permissions. Pricing, plan definitions, payment provider, renewals and invoicing remain future decisions. See [ADR-004: Subscription-ready billing](decisions/ADR-004-subscription-ready-billing.md).
 
 ### Confirmed hosting decision — Render
 
@@ -359,7 +363,7 @@ Each feature definition should include:
 
 Future operational modules should be designed separately from informational pages. For example, publishing a hospital services page is not the same as managing patient records. Healthcare and child-protection workflows require separate security, consent, access, retention and legal review before implementation.
 
-A tenant can only enable a feature that is globally registered, released and explicitly enabled for that tenant. The frontend feature flag is for presentation only; the backend must enforce availability and permissions.
+A tenant can only use a capability when it is globally registered and released, explicitly enabled for that tenant, included in the tenant's plan entitlements, and authorized for the current user. Plan entitlements, tenant feature enablement and user permissions are separate checks. The frontend feature flag is for presentation only; the backend must enforce all checks and quantitative limits.
 
 ---
 
@@ -441,6 +445,10 @@ Use typed content blocks with a versioned schema. Avoid storing executable HTML/
 |---|---|---|
 | `feature_registry` | id, feature_key, version, status, manifest | Global catalogue of features |
 | `tenant_features` | tenant_id, feature_id, enabled, config_json | Tenant feature availability |
+| `subscription_plans` | id, plan_key, version, status, entitlements_json | Versioned plan catalogue and limits |
+| `tenant_subscriptions` | id, tenant_id, plan_id, status, effective_from, effective_until | Tenant plan assignment and access state |
+| `tenant_plan_overrides` | id, tenant_id, entitlement_key, override_value, reason, expires_at, created_by | Audited, time-bounded exceptions where approved |
+| `usage_counters` | tenant_id, metric_key, period_start, period_end, quantity | Aggregated usage for applicable plan limits |
 | `page_feature_requests` | id, tenant_id, request_type, title, description, status | New page/feature/design requests |
 | `request_comments` | id, request_id, author_id, comment, created_at | Request discussion and decisions |
 | `request_status_history` | id, request_id, old_status, new_status, changed_by | Traceable request lifecycle |
@@ -703,7 +711,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 
 1. **Hosting — DECIDED (2026-11-30):** Render for the frontend, API and PostgreSQL; S3-compatible object storage for uploaded media. See [ADR-001](decisions/ADR-001-render-hosting.md).
 2. **Identity — DECIDED (2026-11-30):** built-in email/password using established security libraries; secure sessions, email verification, password reset and mandatory Super Admin MFA. See [ADR-002](decisions/ADR-002-authentication.md).
-3. **Tenant billing:** whether subscriptions and plan limits are in the first release.
+3. **Tenant billing — DECIDED (2026-11-30):** build versioned plans, tenant plan assignments and server-enforced entitlements/limits, but do not collect payments or integrate a payment gateway in the initial release. See [ADR-004](decisions/ADR-004-subscription-ready-billing.md).
 4. **Custom domains — DECIDED (2026-11-30):** support both platform-provided subdomains and verified tenant-owned custom domains. See [ADR-003](decisions/ADR-003-tenant-domains.md).
 5. **Content languages:** initial supported languages and translation workflow.
 6. **Data residency and compliance:** applicable privacy, child-protection, healthcare and financial requirements for operating locations.
