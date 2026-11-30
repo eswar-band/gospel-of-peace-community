@@ -84,6 +84,10 @@ flowchart TB
 
 The backend should start as a **modular monolith**, not a microservice fleet.
 
+### Confirmed tenant-domain decision — platform subdomains and custom domains
+
+The product owner accepted both platform-provided tenant subdomains and verified church-owned custom domains on 2026-11-30. A tenant can launch on its platform subdomain and connect a custom domain later. Hostnames must be normalized, unique, verified and active before resolving to a tenant; domain/Origin information is never a substitute for authentication or authorization. See [ADR-003: Tenant domain strategy](decisions/ADR-003-tenant-domains.md).
+
 ### Confirmed authentication decision — built-in email/password
 
 The product owner accepted built-in email/password authentication on 2026-11-30. Use established security libraries, email verification, secure server-managed sessions, password reset, rate limiting and mandatory MFA for Super Admin. Authentication proves identity; tenant membership and granular permissions are separately enforced by the API. Keep the design open to adding an external identity provider later. See [ADR-002: Initial authentication approach](decisions/ADR-002-authentication.md).
@@ -700,7 +704,7 @@ These are not blockers for the blueprint, but they should be confirmed before bu
 1. **Hosting — DECIDED (2026-11-30):** Render for the frontend, API and PostgreSQL; S3-compatible object storage for uploaded media. See [ADR-001](decisions/ADR-001-render-hosting.md).
 2. **Identity — DECIDED (2026-11-30):** built-in email/password using established security libraries; secure sessions, email verification, password reset and mandatory Super Admin MFA. See [ADR-002](decisions/ADR-002-authentication.md).
 3. **Tenant billing:** whether subscriptions and plan limits are in the first release.
-4. **Custom domains:** whether each tenant gets a platform subdomain, a custom domain, or both.
+4. **Custom domains — DECIDED (2026-11-30):** support both platform-provided subdomains and verified tenant-owned custom domains. See [ADR-003](decisions/ADR-003-tenant-domains.md).
 5. **Content languages:** initial supported languages and translation workflow.
 6. **Data residency and compliance:** applicable privacy, child-protection, healthcare and financial requirements for operating locations.
 7. **File limits:** allowed media formats, upload sizes and retention.
