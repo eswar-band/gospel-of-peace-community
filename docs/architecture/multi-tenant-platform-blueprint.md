@@ -84,6 +84,12 @@ flowchart TB
 
 The backend should start as a **modular monolith**, not a microservice fleet.
 
+### Confirmed hosting decision — Render
+
+The product owner selected Render on 2026-11-30. The initial deployment topology is a Render Static Site for the public frontend, a Node.js/TypeScript Render Web Service for the API, and Render PostgreSQL. Keep the API and database in the same region and use Render's private network for database connectivity. Use S3-compatible object storage for uploaded media rather than local service storage. Use a Render Background Worker only when asynchronous jobs are introduced. Keep staging and production resources and credentials separate.
+
+Because a static site has no request-time server logic, tenant resolution and authorization remain in the API. For public requests, a verified tenant Origin may be used only as a domain lookup hint with exact-origin CORS; it is not authentication. Authenticated requests must independently validate the session, tenant membership, permissions and record ownership. See [ADR-001: Render hosting](decisions/ADR-001-render-hosting.md).
+
 ---
 
 ## 4. Tenant identity and domain resolution
@@ -687,7 +693,7 @@ The platform is not ready for production until these checks pass:
 
 These are not blockers for the blueprint, but they should be confirmed before building the corresponding systems:
 
-1. **Hosting:** where the API, PostgreSQL and object storage will run.
+1. **Hosting — DECIDED (2026-11-30):** Render for the frontend, API and PostgreSQL; S3-compatible object storage for uploaded media. See [ADR-001](decisions/ADR-001-render-hosting.md).
 2. **Identity:** local email/password, external identity provider, or both; MFA policy for Super Admin.
 3. **Tenant billing:** whether subscriptions and plan limits are in the first release.
 4. **Custom domains:** whether each tenant gets a platform subdomain, a custom domain, or both.
