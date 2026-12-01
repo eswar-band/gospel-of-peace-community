@@ -10,7 +10,8 @@ const envSchema = z.object({
   DATABASE_SSL: z.enum(["true", "false"]).default("false"),
   AWS_REGION: z.string().min(1).optional(),
   AUTH_EMAIL_FROM: z.string().email().optional(),
-  AUTH_PUBLIC_BASE_URL: z.string().url().optional()
+  AUTH_PUBLIC_BASE_URL: z.string().url().optional(),
+  MFA_ENCRYPTION_KEY: z.string().optional()
 }).superRefine((value, ctx) => {
   if (value.NODE_ENV === "production" && !value.DATABASE_URL) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DATABASE_URL"], message: "DATABASE_URL is required in production" });
@@ -27,6 +28,7 @@ export type AppConfig = {
   awsRegion?: string;
   authEmailFrom?: string;
   authPublicBaseUrl?: string;
+  mfaEncryptionKey?: string;
 };
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -44,6 +46,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseSsl: parsed.data.DATABASE_SSL === "true",
     awsRegion: parsed.data.AWS_REGION,
     authEmailFrom: parsed.data.AUTH_EMAIL_FROM,
-    authPublicBaseUrl: parsed.data.AUTH_PUBLIC_BASE_URL
+    authPublicBaseUrl: parsed.data.AUTH_PUBLIC_BASE_URL,
+    mfaEncryptionKey: parsed.data.MFA_ENCRYPTION_KEY
   };
 }
