@@ -14,7 +14,7 @@ function encryptionKey(encoded: string): Buffer {
   return key;
 }
 
-function encryptPayload(payload: SecurityEmailPayload, encodedKey: string): EncryptedPayload {
+export function encryptSecurityEmailPayload(payload: SecurityEmailPayload, encodedKey: string): EncryptedPayload {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(encodedKey), nonce);
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
@@ -44,7 +44,7 @@ export async function enqueueSecurityEmail(
   payload: SecurityEmailPayload,
   dedupeKey: string
 ): Promise<boolean> {
-  const encrypted = encryptPayload(payload, encodedKey);
+  const encrypted = encryptSecurityEmailPayload(payload, encodedKey);
   const result = await database.query<{ id: string }>(
     `INSERT INTO public.email_outbox
        (id, message_type, dedupe_key, payload_ciphertext, payload_nonce, payload_tag)
