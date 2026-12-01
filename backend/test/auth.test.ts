@@ -242,7 +242,7 @@ describe("Super Admin MFA administrative recovery", () => {
       if (sql.includes("WITH actor AS MATERIALIZED")) {
         return { rows: [{ resource_id: "target-admin-id", sessions_revoked: "2", recovery_codes_invalidated: "8" }] };
       }
-      if (sql.includes("SELECT email FROM public.users")) return { rows: [{ email: "target@example.org" }] };
+      if (sql.includes("SELECT u.email FROM public.users")) return { rows: [{ email: "target@example.org" }] };
       if (sql.includes("INSERT INTO public.email_outbox")) return { rows: [{ id: "outbox-id" }] };
       return { rows: [{ user_id: "actor-admin-id", email: "actor@example.org" }] };
     });
