@@ -1,6 +1,6 @@
 # PostgreSQL database workflow
 
-This directory contains the first SQL migration and disposable-database isolation tests. It does not provision or connect to a production database.
+This directory contains SQL migrations, role bootstrap scripts and disposable-database isolation tests. It does not provision or connect to a production database.
 
 ## Tooling decision
 
@@ -11,6 +11,17 @@ Use **Flyway Community Edition** as the SQL-first migration runner. It provides 
 - Applied migration files are immutable. Correct them with a new forward migration.
 - Pin and review an exact Flyway CLI/container patch version in CI and deployment configuration before production; do not rely on a floating image tag.
 - Use a dedicated migration credential. The web application must never receive it.
+
+## Development database bootstrap
+
+The temporary Render bootstrap job is defined in `deploy/render-db-bootstrap.yaml` and uses the Docker runner in `platform/database/runner/`.
+
+- It connects to the development database over Render's private network; the database public IP allowlist remains empty.
+- It uses the database administrator connection only for the one-time role bootstrap.
+- It creates/updates a dedicated `gpc_migrator` login using a Render-generated secret, grants that login only database connectivity and schema creation, then runs Flyway with that dedicated credential.
+- The job applies the restricted `gpc_app_runtime` group role before migrations. The web application must later use its own restricted login and must never receive either the database administrator or migration credential.
+- The cron service is manually triggered. Its schedule is only a fallback and must be removed from Render after the one-time run.
+- Render cron jobs have a minimum monthly charge; delete the temporary cron service immediately after successful verification. Do not leave it running as a recurring job.
 
 ## One-time database role bootstrap
 
@@ -57,4 +68,4 @@ Migration V0008 creates the encrypted security-email outbox with deduplication k
 
 The domain table intentionally exposes only verified active hostnames to the tenant resolver before tenant context exists. Its write policy is tenant-context scoped; platform-level domain administration must use an explicitly authorized service path. Platform audit rows with a null tenant are not visible through the tenant-scoped runtime policy and require a separately authorized platform audit access path.
 
-Before production: add CI execution of the RLS test, pin exact tool versions, review grants for every new table, validate provider-region/data-residency requirements, configure backups/restore tests, and perform security review. No database has been provisioned and no migration has been run against production.
+Before production: add CI execution of the RLS test, pin exact tool versions, review grants for every new table, validate provider-region/data-residency requirements, configure backups/restore tests, and perform security review. No production database has been provisioned or migrated.
