@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AuthDatabase } from "./auth-service.js";
+import { writePlatformAuditEvent } from "./audit.js";
 import { parseSessionCookie, hashOpaqueToken } from "./auth-service.js";
 import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, hashRecoveryCode, newRecoveryCodeId, generateTotpSecret, totpProvisioningUri, verifyTotp } from "./totp.js";
 
@@ -39,6 +40,7 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
          secret_nonce = EXCLUDED.secret_nonce, secret_tag = EXCLUDED.secret_tag,
          enabled_at = NULL, updated_at = now()`,
       [admin.userId, encrypted.ciphertext, encrypted.nonce, encrypted.tag]);
+    await writePlatformAuditEvent(options.database, admin.userId, "super_admin.mfa.enrollment_started", "success");
     return reply.send({
       secret,
       provisioningUri: totpProvisioningUri(secret, admin.email),
