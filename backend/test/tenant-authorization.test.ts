@@ -9,13 +9,13 @@ const config: AppConfig = {
 const tenant = { tenantId: "10000000-0000-4000-8000-000000000001", slug: "church-a", hostname: "church.example.org" };
 const cookie = `gpc_session=${"A".repeat(43)}`;
 
-function authorizationDatabase(role: "church_admin" | "member" | "none" | "super_admin") {
+function authorizationDatabase(role: "church_admin" | "member" | "none" | "super_admin", mfaEnabled = true) {
   const statements: string[] = [];
   const client = {
     query: vi.fn(async (sql: string) => {
       statements.push(sql);
       if (sql.includes("FROM public.user_sessions")) return { rows: [{ user_id: "user-1", email: "person@example.org" }] };
-      if (sql.includes("FROM public.platform_user_roles")) return { rows: role === "super_admin" ? [{ role_key: "super_admin" }] : [] };
+      if (sql.includes("FROM public.platform_user_roles")) return { rows: role === "super_admin" ? [{ role_key: "super_admin" }] : [] };\n      if (sql.includes("FROM public.user_mfa")) return { rows: mfaEnabled ? [{ enabled_at: new Date() }] : [] };
       if (sql.includes("FROM public.tenant_memberships")) return { rows: role === "church_admin" || role === "member" ? [{ role_key: role }] : [] };
       return { rows: [] };
     }),
@@ -63,6 +63,19 @@ describe("tenant authorization", () => {
     const response = await app.inject({ method: "GET", url: "/tenant/context", headers: { host: "unknown.example.org" } });
     expect(response.statusCode).toBe(404);
     expect(auth.database.connect).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("denies Super Admin authorization until MFA is enrolled", async () => {
+    const auth = authorizationDatabase("super_admin", false);
+    const app = await buildApp({
+      config,
+      tenantDatabase: { query: vi.fn().mockResolvedValue({ rows: [{ tenant_id: tenant.tenantId, slug: tenant.slug, hostname: tenant.hostname }] }) },
+      authorizationDatabase: auth.database as never
+    });
+    const response = await app.inject({ method: "GET", url: "/tenant/context", headers: { host: tenant.hostname, cookie } });
+    expect(response.statusCode).toBe(403);
+    expect(auth.statements).toContain("ROLLBACK");
     await app.close();
   });
 
