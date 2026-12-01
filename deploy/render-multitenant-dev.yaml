@@ -1,0 +1,11 @@
+# Development-only Render Blueprint.
+# Intentionally provisions ONLY a temporary free PostgreSQL database.
+# The existing root render.yaml and Gospel static site are not referenced.
+databases:
+  - name: gpc-platform-dev-db
+    databaseName: gospel_of_peace_dev
+    user: gpc_dev_admin
+    plan: free
+    region: singapore
+    postgresMajorVersion: "16"
+    ipAllowList: []
