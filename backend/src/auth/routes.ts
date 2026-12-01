@@ -7,6 +7,7 @@ import {
   DUMMY_PASSWORD_HASH, type AuthDatabase, type EmailDelivery
 } from "./auth-service.js";
 import { decryptTotpSecret, hashRecoveryCode, verifyTotp } from "./totp.js";
+import { writePlatformAuditEvent } from "./audit.js";
 
 const registerSchema = z.object({ email: z.string().email().max(320), password: z.string().min(12).max(128) }).strict();
 const emailSchema = z.object({ email: z.string().email().max(320) }).strict();
@@ -141,7 +142,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
           [user.id, hashRecoveryCode(body.recoveryCode)]);
         validMfa = Boolean(consumed.rows[0]);
       }
-      if (!validMfa) return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });
+      if (!validMfa) {\n        await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_denied", "denied");\n        return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });\n      }\n      await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: Boolean(body.recoveryCode) });
     }
     const token = createOpaqueToken();
     await options.database.query(
