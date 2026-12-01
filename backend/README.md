@@ -44,13 +44,17 @@ The default address is `http://localhost:3001`.
 
 Health responses intentionally do not disclose database addresses, credentials, or error details.
 
-## Configuration
+## Tenant resolution foundation
 
-See `.env.example`. In production, `DATABASE_URL` is required. Set `DATABASE_SSL=true` only when the database endpoint requires TLS with a certificate chain trusted by Node.js. Keep secrets in the hosting provider's secret/environment configuration, never in Git.
+When PostgreSQL is configured, the API resolves the direct HTTP `Host` header against `tenant_domains` and joins the matching record to `tenants`. A tenant is resolved only when the domain is verified and active and the tenant itself is active. Hostnames are normalized (case, optional port, trailing dot and IDN ASCII conversion); malformed hosts, IP addresses, single-label hosts, unknown domains, and ambiguous lookup results fail closed.
+
+The resolver deliberately ignores `X-Forwarded-Host`, `X-Tenant-ID`, query parameters, and request-body tenant identifiers. If a trusted reverse-proxy design is introduced later, forwarded-host handling must be explicitly configured and reviewed rather than enabled by default.
+
+The resolved context is available as `request.tenant`. Every tenant-scoped route must include the exported `requireTenant` pre-handler. Health routes remain available without a tenant. This guard establishes hostname-to-tenant resolution only; it does not authenticate users, verify tenant membership, authorize actions, or set PostgreSQL transaction-local RLS context. Do not expose tenant-owned data until those controls are implemented together.
 
 ## Database and tenancy safety
 
-The API does not yet expose tenant data or authentication endpoints. Tenant resolution, authenticated membership checks, transaction-local tenant context, and PostgreSQL RLS integration must be implemented before any tenant-owned data access is added. Never trust a client-supplied `tenant_id` as proof of access. Do not use a database owner or `BYPASSRLS` role for normal application traffic.
+Never trust a client-supplied `tenant_id` as proof of access. Authenticated membership checks, transaction-local tenant context, and PostgreSQL RLS integration must be implemented before tenant-owned data access is added. Do not use a database owner or `BYPASSRLS` role for normal application traffic.
 
 ## Deployment boundary
 
