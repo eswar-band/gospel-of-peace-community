@@ -23,6 +23,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.decorateRequest("tenant", null);
   app.addHook("onRequest", async request => {
+    // Health probes must remain independent of tenant-domain lookup.
+    if (request.url === "/health/live" || request.url === "/health/ready") {
+      return;
+    }
+
     // Resolve from the direct Host header only. Do not use client-controlled
     // tenant IDs or forwarded-host headers as tenant identity.
     request.tenant = await resolveTenantForHost(
