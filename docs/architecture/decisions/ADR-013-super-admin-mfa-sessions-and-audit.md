@@ -24,7 +24,7 @@ Platform-level administration has a higher impact than tenant-scoped activity. A
 - The API requires `MFA_ENCRYPTION_KEY` in production.
 - First-time MFA enrollment requires a subsequent login with TOTP before platform authorization.
 - Re-enrollment requires a recent MFA-authenticated session; old recovery codes are invalidated when re-enrollment starts.
-- The administrative MFA reset endpoint is a controlled recovery path, not a break-glass process. Notification is best effort and is not durably retried. The documented emergency procedure requires dual control and out-of-band verification; it must be rehearsed and approved before production. Alert delivery retries and broader alert coverage, key rotation, complete event coverage, and end-to-end browser flows remain explicit follow-up work.
+- The administrative MFA reset endpoint is a controlled recovery path, not a break-glass process. Its security notification is queued in the encrypted email outbox and retried by the dedicated worker; exhausted deliveries are dead-lettered for operator review. Delivery is at-least-once, so a rare duplicate is possible if the worker crashes after provider acceptance but before recording success. The documented emergency procedure requires dual control and out-of-band verification; it must be rehearsed and approved before production. Alert delivery retries and broader alert coverage, key rotation, complete event coverage, and end-to-end browser flows remain explicit follow-up work.
 - These controls are a foundation and do not constitute a security or regulatory compliance certification.
 
 ## Implementation
