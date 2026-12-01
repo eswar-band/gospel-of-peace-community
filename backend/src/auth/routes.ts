@@ -110,7 +110,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     if (!options.database) return unavailable(reply);
     const email = normalizeEmail(body.email);
     const result = await options.database.query<{
-      id: string; password_hash: string | null; status: string; email_verified_at: Date | string | null;
+      id: string; email: string; password_hash: string | null; status: string; email_verified_at: Date | string | null;
       is_super_admin: boolean; mfa_enabled_at: Date | null; secret_ciphertext: Buffer | null;
       secret_nonce: Buffer | null; secret_tag: Buffer | null; locked_until: Date | string | null;
     }>(
@@ -129,8 +129,8 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       if (!user) return;
       const locked = await options.database!.query<{ locked_until: Date; newly_locked: boolean }>(
         `INSERT INTO public.user_auth_security
-           (user_id, failed_attempts, window_started_at, last_failure_at, locked_until)
-         VALUES ($1, 1, now(), now(), NULL)
+           (user_id, failed_attempts, window_started_at, last_failure_at, locked_until, lockout_alerted_at)
+         VALUES ($1, 1, now(), now(), NULL, NULL)
          ON CONFLICT (user_id) DO UPDATE SET
            failed_attempts = CASE
              WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes' THEN 1
@@ -145,14 +145,24 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
                         THEN 1 ELSE public.user_auth_security.failed_attempts + 1 END) >= 5
                THEN now() + interval '15 minutes'
              ELSE NULL END,
+           lockout_alerted_at = CASE
+             WHEN public.user_auth_security.locked_until IS NULL
+               OR public.user_auth_security.locked_until <= now()
+             THEN CASE
+               WHEN (CASE WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes'
+                          THEN 1 ELSE public.user_auth_security.failed_attempts + 1 END) >= 5
+               THEN now() ELSE NULL END
+             ELSE public.user_auth_security.lockout_alerted_at END,
            updated_at = now()
-         RETURNING locked_until,
-           (locked_until IS NOT NULL AND locked_until > now()
-             AND (failed_attempts = 5 OR locked_until > now() + interval '14 minutes 59 seconds')) AS newly_locked`,
+         RETURNING locked_until, (lockout_alerted_at = updated_at) AS newly_locked`,
         [user.id]);
       const lock = locked.rows[0];
       if (lock?.newly_locked) {
-        await writePlatformAuditEvent(options.database!, user.id, "auth.account_temporarily_locked", "denied");
+        if (user.is_super_admin) {
+          await writePlatformAuditEvent(options.database!, user.id, "auth.account_temporarily_locked", "denied");
+        } else {
+          request.log.warn({ userId: user.id }, "Account sign-in temporarily locked after repeated failures");
+        }
         if (options.emailDelivery?.sendLoginSecurityAlert) {
           try {
             await options.emailDelivery.sendLoginSecurityAlert({
