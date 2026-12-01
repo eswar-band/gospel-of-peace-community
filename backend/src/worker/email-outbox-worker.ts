@@ -5,7 +5,7 @@ import { createSesEmailDelivery } from "../auth/email-delivery.js";
 import { processEmailOutboxBatch } from "../auth/email-outbox.js";
 
 async function main(): Promise<void> {
-  const config = loadConfig();
+  const config = loadConfig(process.env, { requireMfaEncryptionKey: false });
   if (!config.databaseUrl || !config.emailOutboxEncryptionKey || !config.awsRegion || !config.authEmailFrom) {
     throw new Error("Email worker requires DATABASE_URL, EMAIL_OUTBOX_ENCRYPTION_KEY, AWS_REGION and AUTH_EMAIL_FROM");
   }
