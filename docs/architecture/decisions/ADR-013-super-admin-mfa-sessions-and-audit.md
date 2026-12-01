@@ -34,8 +34,11 @@ Platform-level administration has a higher impact than tenant-scoped activity. A
 - `platform/database/migrations/V0005__session_mfa_verification_timestamp.sql`
 - `platform/database/migrations/V0006__totp_replay_prevention.sql`
 - `platform/database/migrations/V0007__account_login_lockout.sql`
+- `platform/database/migrations/V0008__encrypted_email_outbox.sql`
 - `backend/src/auth/totp.ts`
 - `backend/src/auth/mfa-routes.ts`
 - `backend/src/auth/audit.ts`
 - `backend/src/auth/routes.ts`
+- `backend/src/auth/email-outbox.ts`
+- `backend/src/worker/email-outbox-worker.ts`
 - `backend/src/auth/tenant-authorization.ts`
