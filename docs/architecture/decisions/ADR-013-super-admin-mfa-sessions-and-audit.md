@@ -29,6 +29,7 @@ Platform-level administration has a higher impact than tenant-scoped activity. A
 - `platform/database/migrations/V0003__super_admin_mfa_audit_and_session_hardening.sql`
 - `platform/database/migrations/V0004__platform_audit_insert_policy.sql`
 - `platform/database/migrations/V0005__session_mfa_verification_timestamp.sql`
+- `platform/database/migrations/V0006__totp_replay_prevention.sql`
 - `backend/src/auth/totp.ts`
 - `backend/src/auth/mfa-routes.ts`
 - `backend/src/auth/audit.ts`
