@@ -112,3 +112,18 @@ describe("authentication routes", () => {
     await app.close();
   });
 });
+
+
+describe("authentication origin protection", () => {
+  it("rejects cross-origin authentication POST requests", async () => {
+    const app = await buildApp({ config });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      headers: { origin: "https://attacker.example" },
+      payload: { email: "person@example.org", password: "a-long-test-password-123" }
+    });
+    expect(response.statusCode).toBe(403);
+    await app.close();
+  });
+});
