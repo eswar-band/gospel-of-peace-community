@@ -1,4 +1,5 @@
-import { domainToASCII, isIP } from "node:url";
+import { isIP } from "node:net";
+import { domainToASCII } from "node:url";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 export interface ResolvedTenant {
