@@ -14,7 +14,7 @@ function authorizationDatabase(role: "church_admin" | "member" | "none" | "super
   const client = {
     query: vi.fn(async (sql: string) => {
       statements.push(sql);
-      if (sql.includes("FROM public.user_sessions")) return { rows: [{ user_id: "user-1", email: "person@example.org" }] };
+      if (sql.includes("FROM public.user_sessions")) return { rows: [{ user_id: "user-1", email: "person@example.org", mfa_verified_at: new Date() }] };
       if (sql.includes("FROM public.platform_user_roles")) return { rows: role === "super_admin" ? [{ role_key: "super_admin" }] : [] };
       if (sql.includes("FROM public.user_mfa")) return { rows: mfaEnabled ? [{ enabled_at: new Date() }] : [] };
       if (sql.includes("FROM public.user_mfa")) return { rows: mfaEnabled ? [{ enabled_at: new Date() }] : [] };
