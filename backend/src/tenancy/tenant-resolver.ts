@@ -92,6 +92,10 @@ export async function resolveTenantForHost(
   }
 
   const row = result.rows[0];
+  if (!row) {
+    return null;
+  }
+
   return {
     tenantId: row.tenant_id,
     slug: row.slug,
