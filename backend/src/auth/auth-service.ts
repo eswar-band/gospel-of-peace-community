@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { hash, verify } from "@node-rs/argon2";
+import { Algorithm, hash, verify } from "@node-rs/argon2";
 
 export const SESSION_COOKIE_NAME = "gpc_session";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
@@ -59,7 +59,7 @@ export function createId(): string {
 
 export async function hashPassword(password: string): Promise<string> {
   return hash(password, {
-    algorithm: 2,
+    algorithm: Algorithm.Argon2id,
     memoryCost: 19456,
     timeCost: 2,
     parallelism: 1
