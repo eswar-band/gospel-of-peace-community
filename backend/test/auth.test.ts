@@ -1,8 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
+import { createHmac } from "node:crypto";
 import { buildApp } from "../src/app.js";
 import type { AppConfig } from "../src/config/env.js";
 import { hashPassword, hashOpaqueToken, parseSessionCookie } from "../src/auth/auth-service.js";
 import { encryptTotpSecret } from "../src/auth/totp.js";
+
+
+function currentTotpCode(secret: string, now: number): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const char of secret) bits += alphabet.indexOf(char).toString(2).padStart(5, "0");
+  const key: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.slice(i, i + 8), 2));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(now / 1000 / 30)));
+  const digest = createHmac("sha1", Buffer.from(key)).update(counter).digest();
+  const offset = digest[digest.length - 1]! & 15;
+  const binary = ((digest[offset]! & 127) << 24) | ((digest[offset + 1]! & 255) << 16) |
+    ((digest[offset + 2]! & 255) << 8) | (digest[offset + 3]! & 255);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
 
 const config: AppConfig = {
   nodeEnv: "test",
@@ -112,6 +129,42 @@ describe("authentication routes", () => {
     expect(response.headers["set-cookie"]).toContain("SameSite=Lax");
     await app.close();
   });
+  it("rejects a previously accepted TOTP time-step using an atomic database compare-and-set", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    const key = Buffer.alloc(32, 9).toString("base64");
+    const secret = "JBSWY3DPEHPK3PXP";
+    const encrypted = encryptTotpSecret(secret, key);
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return { rows: [{
+          id: "admin-1", password_hash: passwordHash, status: "active",
+          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
+          secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+        }] };
+      }
+      // No row means the counter is equal to or older than the stored counter.
+      if (sql.includes("UPDATE public.user_mfa SET last_totp_counter")) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await buildApp({ config: { ...config, mfaEncryptionKey: key }, authDatabase: { query } });
+    const response = await app.inject({
+      method: "POST", url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
+      payload: {
+        email: "admin@example.org",
+        password: "a-long-test-password-123",
+        totpCode: currentTotpCode(secret, Date.now())
+      }
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error).toBe("MFA Required");
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("last_totp_counter < $2"),
+      expect.arrayContaining(["admin-1", expect.any(Number)])
+    );
+    await app.close();
+  });
+
   it("requires a second factor when a Super Admin has enrolled MFA", async () => {
     const passwordHash = await hashPassword("a-long-test-password-123");
     const key = Buffer.alloc(32, 9).toString("base64");
