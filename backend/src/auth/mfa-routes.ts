@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AuthDatabase } from "./auth-service.js";
 import { writePlatformAuditEvent } from "./audit.js";
 import { parseSessionCookie, hashOpaqueToken } from "./auth-service.js";
-import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, hashRecoveryCode, newRecoveryCodeId, generateTotpSecret, totpProvisioningUri, verifyTotp } from "./totp.js";
+import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, hashRecoveryCode, newRecoveryCodeId, generateTotpSecret, matchingTotpCounter, totpProvisioningUri } from "./totp.js";
 
 const codeSchema = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
 
@@ -44,7 +44,7 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
        VALUES ($1,$2,$3,$4,NULL)
        ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext,
          secret_nonce = EXCLUDED.secret_nonce, secret_tag = EXCLUDED.secret_tag,
-         enabled_at = NULL, updated_at = now()`,
+         enabled_at = NULL, last_totp_counter = NULL, updated_at = now()`,
       [admin.userId, encrypted.ciphertext, encrypted.nonce, encrypted.tag]);
     await writePlatformAuditEvent(options.database, admin.userId, "super_admin.mfa.enrollment_started", "success");
     return reply.send({
@@ -67,18 +67,19 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     let secret: string;
     try { secret = decryptTotpSecret(row.secret_ciphertext, row.secret_nonce, row.secret_tag, options.encryptionKey); }
     catch { return reply.code(503).send({ error: "MFA Unavailable", message: "The stored MFA secret could not be opened." }); }
-    if (!verifyTotp(secret, body.data.code)) return reply.code(400).send({ error: "Invalid Code", message: "The authenticator code is invalid or expired." });
+    const matchedCounter = matchingTotpCounter(secret, body.data.code);
+    if (matchedCounter === null) return reply.code(400).send({ error: "Invalid Code", message: "The authenticator code is invalid or expired." });
     const recoveryCodes = createRecoveryCodes();
     const activation = await options.database.query<{ id: string }>(
       `WITH enabled AS (
-         UPDATE public.user_mfa SET enabled_at = now(), updated_at = now()
+         UPDATE public.user_mfa SET enabled_at = now(), last_totp_counter = $2, updated_at = now()
           WHERE user_id = $1 AND enabled_at IS NULL RETURNING user_id
        )
        INSERT INTO public.user_mfa_recovery_codes (id, user_id, code_hash)
        SELECT value.id, enabled.user_id, value.code_hash
          FROM enabled CROSS JOIN unnest($2::uuid[], $3::bytea[]) AS value(id, code_hash)
        RETURNING id`,
-      [admin.userId, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
+      [admin.userId, matchedCounter, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
     if (activation.rows.length !== recoveryCodes.length) {
       return reply.code(409).send({ error: "MFA Enrollment Conflict", message: "MFA enrollment changed before confirmation completed." });
     }
