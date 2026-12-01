@@ -1,0 +1,36 @@
+# ADR-013: Super Admin MFA, session hardening and audit immutability
+
+- Status: Accepted
+- Date: 2026-12-01
+
+## Context
+
+Platform-level administration has a higher impact than tenant-scoped activity. A password-only Super Admin session is insufficient, sessions need both absolute and idle expiry, and audit records must not be mutable by the application runtime role.
+
+## Decision
+
+1. Require TOTP MFA for Super Admin platform authorization. A Super Admin without an enrolled factor may sign in only to complete enrollment; platform authorization remains denied until enrollment is confirmed and the user signs in again with MFA.
+2. Encrypt TOTP secrets using AES-256-GCM with a dedicated base64-encoded 32-byte `MFA_ENCRYPTION_KEY` supplied as a managed secret. Never commit the key. Store recovery codes only as SHA-256 hashes and consume them atomically once.
+3. Require a current TOTP or unused recovery code at Super Admin login. Bind the successful MFA timestamp to the newly issued session. Require MFA proof from the previous ten minutes before re-enrollment can replace an existing factor.
+4. Give sessions a seven-day absolute lifetime and a 30-minute sliding idle lifetime. Rotate the browser's current session on successful login, and revoke all active sessions after password reset.
+5. Make audit records append-only for the application runtime role. A database trigger rejects UPDATE/DELETE, and runtime grants exclude UPDATE/DELETE/TRUNCATE. Permit platform audit inserts only when the actor has the `super_admin` platform role.
+6. Provide reusable tenant and platform audit writers. Sensitive route handlers must write audit events without credentials, session tokens, MFA secrets, recovery codes or unnecessary personal data.
+
+## Consequences
+
+- The API requires `MFA_ENCRYPTION_KEY` in production.
+- First-time MFA enrollment requires a subsequent login with TOTP before platform authorization.
+- Re-enrollment requires a recent MFA-authenticated session; old recovery codes are invalidated when re-enrollment starts.
+- MFA reset/recovery administration, TOTP replay prevention, key rotation, complete event coverage, and end-to-end browser flows remain explicit follow-up work.
+- These controls are a foundation and do not constitute a security or regulatory compliance certification.
+
+## Implementation
+
+- `platform/database/migrations/V0003__super_admin_mfa_audit_and_session_hardening.sql`
+- `platform/database/migrations/V0004__platform_audit_insert_policy.sql`
+- `platform/database/migrations/V0005__session_mfa_verification_timestamp.sql`
+- `backend/src/auth/totp.ts`
+- `backend/src/auth/mfa-routes.ts`
+- `backend/src/auth/audit.ts`
+- `backend/src/auth/routes.ts`
+- `backend/src/auth/tenant-authorization.ts`
