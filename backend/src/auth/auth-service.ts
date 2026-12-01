@@ -20,6 +20,7 @@ export interface AuthDatabase {
 export interface EmailDelivery {
   sendVerificationEmail(input: { email: string; verificationUrl: string }): Promise<void>;
   sendPasswordResetEmail(input: { email: string; resetUrl: string }): Promise<void>;
+  sendLoginSecurityAlert?(input: { email: string; lockedUntil: string }): Promise<void>;
 }
 
 export interface AuthUser {
