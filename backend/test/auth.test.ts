@@ -248,7 +248,6 @@ describe("Super Admin MFA administrative recovery", () => {
         return { rows: [{ resource_id: "target-admin-id", sessions_revoked: "2", recovery_codes_invalidated: "8" }] };
       }
       if (sql.includes("SELECT email FROM public.users")) return { rows: [{ email: "target@example.org" }] };
-      }
       return { rows: [{ user_id: "actor-admin-id", email: "actor@example.org" }] };
     });
     const sendMfaResetAlert = vi.fn().mockResolvedValue(undefined);
