@@ -6,6 +6,7 @@ import {
   SESSION_TTL_SECONDS, sessionCookie, clearSessionCookie, verifyPassword,
   DUMMY_PASSWORD_HASH, type AuthDatabase, type EmailDelivery
 } from "./auth-service.js";
+import { decryptTotpSecret, hashRecoveryCode, verifyTotp } from "./totp.js";
 
 const registerSchema = z.object({ email: z.string().email().max(320), password: z.string().min(12).max(128) }).strict();
 const emailSchema = z.object({ email: z.string().email().max(320) }).strict();
@@ -18,6 +19,7 @@ export interface AuthRouteOptions {
   emailDelivery?: EmailDelivery;
   secureCookies: boolean;
   publicBaseUrl?: string;
+  mfaEncryptionKey?: string;
 }
 function parseBody<T>(schema: z.ZodType<T>, body: unknown): T | null {
   const parsed = schema.safeParse(body);
@@ -106,13 +108,40 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     if (!body) return reply.code(400).send({ error: "Invalid Request", message: "Provide a valid email and password." });
     if (!options.database) return unavailable(reply);
     const email = normalizeEmail(body.email);
-    const result = await options.database.query<{ id: string; password_hash: string | null; status: string; email_verified_at: Date | string | null }>(
-      "SELECT id, password_hash, status, email_verified_at FROM public.users WHERE email_normalized = $1 LIMIT 1", [email]);
+    const result = await options.database.query<{
+      id: string; password_hash: string | null; status: string; email_verified_at: Date | string | null;
+      is_super_admin: boolean; mfa_enabled_at: Date | null; secret_ciphertext: Buffer | null;
+      secret_nonce: Buffer | null; secret_tag: Buffer | null;
+    }>(
+      `SELECT u.id, u.password_hash, u.status, u.email_verified_at,
+         EXISTS (SELECT 1 FROM public.platform_user_roles r WHERE r.user_id = u.id AND r.role_key = 'super_admin') AS is_super_admin,
+         m.enabled_at AS mfa_enabled_at, m.secret_ciphertext, m.secret_nonce, m.secret_tag
+       FROM public.users u LEFT JOIN public.user_mfa m ON m.user_id = u.id
+       WHERE u.email_normalized = $1 LIMIT 1`, [email]);
     const user = result.rows[0];
     const passwordHashToCheck = user?.password_hash ?? await DUMMY_PASSWORD_HASH;
     const passwordValid = await verifyPassword(passwordHashToCheck, body.password);
     if (!user || !passwordValid || user.status !== "active" || !user.email_verified_at) {
       return reply.code(401).send({ error: "Invalid Credentials", message: "Email or password is incorrect, or the account is not verified." });
+    }
+    if (user.is_super_admin && user.mfa_enabled_at) {
+      if (!options.mfaEncryptionKey || !user.secret_ciphertext || !user.secret_nonce || !user.secret_tag) {
+        return reply.code(503).send({ error: "MFA Unavailable", message: "Super Admin MFA cannot be verified right now." });
+      }
+      let validMfa = false;
+      if (body.totpCode) {
+        try {
+          const secret = decryptTotpSecret(user.secret_ciphertext, user.secret_nonce, user.secret_tag, options.mfaEncryptionKey);
+          validMfa = verifyTotp(secret, body.totpCode);
+        } catch { validMfa = false; }
+      } else if (body.recoveryCode) {
+        const consumed = await options.database.query<{ id: string }>(
+          `UPDATE public.user_mfa_recovery_codes SET used_at = now()
+            WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id`,
+          [user.id, hashRecoveryCode(body.recoveryCode)]);
+        validMfa = Boolean(consumed.rows[0]);
+      }
+      if (!validMfa) return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });
     }
     const token = createOpaqueToken();
     await options.database.query(
@@ -146,11 +175,14 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     const result = await options.database.query<{ id: string; email: string }>(
       `SELECT u.id, u.email FROM public.user_sessions s
        JOIN public.users u ON u.id = s.user_id
-       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND s.idle_expires_at > now()
          AND u.status = 'active' AND u.email_verified_at IS NOT NULL LIMIT 1`,
       [hashOpaqueToken(token)]);
     const user = result.rows[0];
     if (!user) return reply.code(401).send({ error: "Unauthenticated", message: "Sign in to continue." });
+    await options.database.query(
+      "UPDATE public.user_sessions SET last_seen_at = now(), idle_expires_at = LEAST(expires_at, now() + interval '30 minutes') WHERE token_hash = $1 AND revoked_at IS NULL",
+      [hashOpaqueToken(token)]);
     return reply.send({ user: { id: user.id, email: user.email } });
   });
 
