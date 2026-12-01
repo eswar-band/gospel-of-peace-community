@@ -18,12 +18,32 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.setErrorHandler((error, request, reply) => {
     request.log.error({ err: error }, "Unhandled request error");
-    const statusCode = error.statusCode && error.statusCode >= 400 && error.statusCode < 500
-      ? error.statusCode
-      : 500;
+
+    // Fastify's error-handler value is treated as unknown by strict TypeScript
+    // settings. Narrow it before reading optional HTTP error properties.
+    const errorDetails =
+      typeof error === "object" && error !== null
+        ? error as { statusCode?: unknown; name?: unknown; message?: unknown }
+        : {};
+
+    const candidateStatus = errorDetails.statusCode;
+    const statusCode =
+      typeof candidateStatus === "number" &&
+      candidateStatus >= 400 &&
+      candidateStatus < 500
+        ? candidateStatus
+        : 500;
+
+    const errorName =
+      typeof errorDetails.name === "string" ? errorDetails.name : "Request Error";
+    const errorMessage =
+      typeof errorDetails.message === "string"
+        ? errorDetails.message
+        : "An unexpected error occurred";
+
     return reply.code(statusCode).send({
-      error: statusCode === 500 ? "Internal Server Error" : error.name,
-      message: statusCode === 500 ? "An unexpected error occurred" : error.message
+      error: statusCode === 500 ? "Internal Server Error" : errorName,
+      message: statusCode === 500 ? "An unexpected error occurred" : errorMessage
     });
   });
 
