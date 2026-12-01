@@ -247,9 +247,14 @@ describe("Super Admin MFA administrative recovery", () => {
       if (sql.includes("WITH actor AS MATERIALIZED")) {
         return { rows: [{ resource_id: "target-admin-id", sessions_revoked: "2", recovery_codes_invalidated: "8" }] };
       }
+      if (sql.includes("SELECT email FROM public.users")) return { rows: [{ email: "target@example.org" }] };
+      }
       return { rows: [{ user_id: "actor-admin-id", email: "actor@example.org" }] };
     });
-    const app = await buildApp({ config, authDatabase: { query } });
+    const sendMfaResetAlert = vi.fn().mockResolvedValue(undefined);
+    const app = await buildApp({ config, authDatabase: { query }, emailDelivery: {
+      sendVerificationEmail: vi.fn(), sendPasswordResetEmail: vi.fn(), sendMfaResetAlert
+    } });
     const response = await app.inject({
       method: "POST",
       url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
@@ -260,6 +265,8 @@ describe("Super Admin MFA administrative recovery", () => {
     });
 
     expect(response.statusCode).toBe(200);
+    expect(sendMfaResetAlert).toHaveBeenCalledOnce();
+    expect(sendMfaResetAlert).toHaveBeenCalledWith({ email: "target@example.org", resetAt: expect.any(String) });
     expect(response.json()).toMatchObject({
       reset: true,
       userId: "target-admin-id",
