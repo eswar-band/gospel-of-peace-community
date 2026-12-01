@@ -5,7 +5,11 @@ import { createDatabasePool } from "./db/pool.js";
 async function main(): Promise<void> {
   const config = loadConfig();
   const database = config.databaseUrl ? createDatabasePool(config) : undefined;
-  const app = await buildApp({ config, database });
+  const app = await buildApp({
+    config,
+    database,
+    tenantDatabase: database
+  });
 
   const shutdown = async (signal: string): Promise<void> => {
     app.log.info({ signal }, "Shutting down API");
