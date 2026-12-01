@@ -26,10 +26,16 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T | null {
 function unavailable(reply: FastifyReply): FastifyReply {
   return reply.code(503).send({ error: "Authentication Unavailable", message: "Authentication is not configured." });
 }
-function trustedOrigin(origin: string | undefined, publicBaseUrl: string | undefined): boolean {
-  if (!origin || !publicBaseUrl) return false;
-  try { return new URL(origin).origin === new URL(publicBaseUrl).origin; }
-  catch { return false; }
+function trustedOrigin(origin: string | undefined, publicBaseUrl: string | undefined, tenantHostname?: string): boolean {
+  if (!origin) return false;
+  try {
+    const parsedOrigin = new URL(origin);
+    if (publicBaseUrl && parsedOrigin.origin === new URL(publicBaseUrl).origin) return true;
+    // A verified tenant hostname is resolved from the Host header before this
+    // hook. Allow its own HTTPS origin for custom-domain tenant sites.
+    return Boolean(tenantHostname && parsedOrigin.protocol === "https:" &&
+      parsedOrigin.hostname.toLowerCase() === tenantHostname.toLowerCase());
+  } catch { return false; }
 }
 async function createActionToken(database: AuthDatabase, userId: string,
   purpose: "email_verification" | "password_reset", ttlMs: number): Promise<string> {
@@ -46,7 +52,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
   // Reject cross-origin browser POSTs before any cookie/session-sensitive auth action.
   app.addHook("preHandler", async (request, reply) => {
     if (request.method === "POST" && request.url.startsWith("/auth/") &&
-        !trustedOrigin(request.headers.origin, options.publicBaseUrl)) {
+        !trustedOrigin(request.headers.origin, options.publicBaseUrl, request.tenant?.hostname)) {
       return reply.code(403).send({ error: "Forbidden", message: "A trusted browser origin is required." });
     }
   });
@@ -120,7 +126,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
 
   app.post("/auth/logout", async (request, reply) => {
     // Cookie-authenticated state changes require an exact same-origin Origin.
-    if (!trustedOrigin(request.headers.origin, options.publicBaseUrl)) {
+    if (!trustedOrigin(request.headers.origin, options.publicBaseUrl, request.tenant?.hostname)) {
       return reply.code(403).send({ error: "Forbidden", message: "A trusted browser origin is required." });
     }
     if (options.database) {
