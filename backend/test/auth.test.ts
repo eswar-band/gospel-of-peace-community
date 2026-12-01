@@ -89,10 +89,11 @@ describe("authentication routes", () => {
     });
     const sendVerificationEmail = vi.fn().mockResolvedValue(undefined);
     const sendPasswordResetEmail = vi.fn().mockResolvedValue(undefined);
+    const sendLoginSecurityAlert = vi.fn().mockResolvedValue(undefined);
     const app = await buildApp({
       config,
       authDatabase: { query },
-      emailDelivery: { sendVerificationEmail, sendPasswordResetEmail }
+      emailDelivery: { sendVerificationEmail, sendPasswordResetEmail, sendLoginSecurityAlert }
     });
     const response = await app.inject({
       method: "POST",
@@ -103,6 +104,7 @@ describe("authentication routes", () => {
     expect(response.statusCode).toBe(202);
     expect(response.body).not.toContain("token");
     expect(sendVerificationEmail).toHaveBeenCalledOnce();
+    expect(sendLoginSecurityAlert).not.toHaveBeenCalled();
     expect(sendVerificationEmail.mock.calls[0]?.[0].email).toBe("person@example.org");
     expect(sendVerificationEmail.mock.calls[0]?.[0].verificationUrl).toContain("/verify-email?token=");
     await app.close();
@@ -112,7 +114,7 @@ describe("authentication routes", () => {
     const passwordHash = await hashPassword("a-long-test-password-123");
     const query = vi.fn(async (sql: string) => {
       if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
-        return { rows: [{ id: "user-1", password_hash: passwordHash, status: "active", email_verified_at: new Date(), is_super_admin: false, mfa_enabled_at: null, secret_ciphertext: null, secret_nonce: null, secret_tag: null }] };
+        return { rows: [{ id: "user-1", password_hash: passwordHash, status: "active", email_verified_at: new Date(), is_super_admin: false, mfa_enabled_at: null, secret_ciphertext: null, secret_nonce: null, secret_tag: null, locked_until: null }] };
       }
       return { rows: [] };
     });
@@ -129,6 +131,44 @@ describe("authentication routes", () => {
     expect(response.headers["set-cookie"]).toContain("SameSite=Lax");
     await app.close();
   });
+  it("records failed password attempts and applies a bounded account lockout", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    const queries: string[] = [];
+    const query = vi.fn(async (sql: string) => {
+      queries.push(sql);
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return { rows: [{
+          id: "user-lock-1", email: "person@example.org", password_hash: passwordHash,
+          status: "active", email_verified_at: new Date(), is_super_admin: false,
+          mfa_enabled_at: null, secret_ciphertext: null, secret_nonce: null,
+          secret_tag: null, locked_until: null
+        }] };
+      }
+      if (sql.includes("INSERT INTO public.user_auth_security")) {
+        return { rows: [{ locked_until: new Date(Date.now() + 900000), newly_locked: true }] };
+      }
+      return { rows: [] };
+    });
+    const alert = vi.fn().mockResolvedValue(undefined);
+    const app = await buildApp({
+      config, authDatabase: { query },
+      emailDelivery: {
+        sendVerificationEmail: vi.fn(), sendPasswordResetEmail: vi.fn(),
+        sendLoginSecurityAlert: alert
+      }
+    });
+    const response = await app.inject({
+      method: "POST", url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
+      payload: { email: "person@example.org", password: "incorrect-password" }
+    });
+    expect(response.statusCode).toBe(401);
+    expect(queries.some(sql => sql.includes("interval '15 minutes'"))).toBe(true);
+    expect(alert).toHaveBeenCalledOnce();
+    expect(alert.mock.calls[0]?.[0].email).toBe("person@example.org");
+    await app.close();
+  });
+
   it("rejects a previously accepted TOTP time-step using an atomic database compare-and-set", async () => {
     const passwordHash = await hashPassword("a-long-test-password-123");
     const key = Buffer.alloc(32, 9).toString("base64");
@@ -138,7 +178,7 @@ describe("authentication routes", () => {
       if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
         return { rows: [{
           id: "admin-1", password_hash: passwordHash, status: "active",
-          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
+          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(), locked_until: null,
           secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
         }] };
       }
