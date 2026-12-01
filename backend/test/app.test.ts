@@ -36,12 +36,14 @@ describe("health endpoints", () => {
     await app.close();
   });
 
-  it("reports readiness when PostgreSQL responds", async () => {
+  it("reports readiness when PostgreSQL responds without tenant lookup", async () => {
     const database = { query: vi.fn().mockResolvedValue({ rows: [{ "?column?": 1 }] }) };
-    const app = await buildApp({ config, database });
+    const tenantDatabase = { query: vi.fn() };
+    const app = await buildApp({ config, database, tenantDatabase });
     const response = await app.inject({ method: "GET", url: "/health/ready" });
 
     expect(database.query).toHaveBeenCalledWith("SELECT 1");
+    expect(tenantDatabase.query).not.toHaveBeenCalled();
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: "ok" });
     await app.close();
