@@ -89,6 +89,7 @@ export async function findSessionUser(
       WHERE s.token_hash = $1
         AND s.revoked_at IS NULL
         AND s.expires_at > now()
+        AND s.idle_expires_at > now()
         AND u.status = 'active'
         AND u.email_verified_at IS NOT NULL
       LIMIT 1`,
