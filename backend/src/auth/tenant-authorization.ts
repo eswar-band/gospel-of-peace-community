@@ -40,7 +40,7 @@ export async function resolveTenantAuthorization(
     const session = await client.query<{ user_id: string; email: string }>(
       `SELECT u.id AS user_id, u.email
          FROM public.user_sessions s JOIN public.users u ON u.id = s.user_id
-        WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+        WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND s.idle_expires_at > now()
           AND u.status = 'active' AND u.email_verified_at IS NOT NULL
         LIMIT 1`, [hashOpaqueToken(token)]);
     const user = session.rows[0];
@@ -53,6 +53,12 @@ export async function resolveTenantAuthorization(
       [user.user_id]);
     let role: TenantRole;
     if (platformRole.rows[0]) {
+      const mfa = await client.query<{ enabled_at: Date | null }>(
+        "SELECT enabled_at FROM public.user_mfa WHERE user_id = $1 LIMIT 1", [user.user_id]);
+      if (!mfa.rows[0]?.enabled_at) {
+        await client.query("ROLLBACK");
+        return { status: "forbidden" };
+      }
       role = "super_admin";
     } else {
       const membership = await client.query<{ role_key: TenantRole }>(
@@ -71,6 +77,7 @@ export async function resolveTenantAuthorization(
     };
     // Tenant-owned SQL must run inside this callback so the transaction-local
     // RLS context remains active for the entire protected operation.
+    await client.query("UPDATE public.user_sessions SET last_seen_at = now(), idle_expires_at = LEAST(expires_at, now() + interval '30 minutes') WHERE token_hash = $1 AND revoked_at IS NULL", [hashOpaqueToken(token)]);
     if (withinTenantTransaction) await withinTenantTransaction(client, context);
     await client.query("COMMIT");
     return { status: "authorized", context };
