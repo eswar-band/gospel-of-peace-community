@@ -6,7 +6,7 @@ import {
   SESSION_TTL_SECONDS, sessionCookie, clearSessionCookie, verifyPassword,
   DUMMY_PASSWORD_HASH, type AuthDatabase, type EmailDelivery
 } from "./auth-service.js";
-import { decryptTotpSecret, hashRecoveryCode, verifyTotp } from "./totp.js";
+import { decryptTotpSecret, hashRecoveryCode, matchingTotpCounter } from "./totp.js";
 import { writePlatformAuditEvent } from "./audit.js";
 
 const registerSchema = z.object({ email: z.string().email().max(320), password: z.string().min(12).max(128) }).strict();
@@ -133,7 +133,18 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       if (body.totpCode) {
         try {
           const secret = decryptTotpSecret(user.secret_ciphertext, user.secret_nonce, user.secret_tag, options.mfaEncryptionKey);
-          validMfa = verifyTotp(secret, body.totpCode);
+          const counter = matchingTotpCounter(secret, body.totpCode);
+          if (counter !== null) {
+            // Atomic monotonic compare-and-set: concurrent requests and reused
+            // codes from an already accepted time step cannot authenticate.
+            const accepted = await options.database.query<{ user_id: string }>(
+              `UPDATE public.user_mfa SET last_totp_counter = $2, updated_at = now()
+                WHERE user_id = $1
+                  AND (last_totp_counter IS NULL OR last_totp_counter < $2)
+                RETURNING user_id`,
+              [user.id, counter]);
+            validMfa = Boolean(accepted.rows[0]);
+          }
         } catch { validMfa = false; }
       } else if (body.recoveryCode) {
         const consumed = await options.database.query<{ id: string }>(
