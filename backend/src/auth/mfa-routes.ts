@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AuthDatabase } from "./auth-service.js";
-import { parseSessionCookie, hashOpaqueToken, createId } from "./auth-service.js";
+import { parseSessionCookie, hashOpaqueToken } from "./auth-service.js";
 import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, hashRecoveryCode, newRecoveryCodeId, generateTotpSecret, totpProvisioningUri, verifyTotp } from "./totp.js";
 
 const codeSchema = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
