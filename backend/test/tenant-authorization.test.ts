@@ -17,6 +17,7 @@ function authorizationDatabase(role: "church_admin" | "member" | "none" | "super
       if (sql.includes("FROM public.user_sessions")) return { rows: [{ user_id: "user-1", email: "person@example.org" }] };
       if (sql.includes("FROM public.platform_user_roles")) return { rows: role === "super_admin" ? [{ role_key: "super_admin" }] : [] };
       if (sql.includes("FROM public.user_mfa")) return { rows: mfaEnabled ? [{ enabled_at: new Date() }] : [] };
+      if (sql.includes("FROM public.user_mfa")) return { rows: mfaEnabled ? [{ enabled_at: new Date() }] : [] };
       if (sql.includes("FROM public.tenant_memberships")) return { rows: role === "church_admin" || role === "member" ? [{ role_key: role }] : [] };
       return { rows: [] };
     }),
