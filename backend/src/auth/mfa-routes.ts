@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AuthDatabase } from "./auth-service.js";
-import { enqueueSecurityEmail } from "./email-outbox.js";
+import { encryptSecurityEmailPayload } from "./email-outbox.js";
 import { createId } from "./auth-service.js";
 import { writePlatformAuditEvent } from "./audit.js";
 import { parseSessionCookie, hashOpaqueToken } from "./auth-service.js";
@@ -101,9 +101,26 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     const actorToken = parseSessionCookie(request.headers.cookie);
     if (!actorToken) return reply.code(404).send({ error: "MFA Reset Unavailable", message: "The account is not eligible for this reset." });
 
+    // Prepare the encrypted notice before the atomic reset statement so the
+    // reset, audit event and durable notification enqueue commit together.
+    const targetEmailResult = await options.database.query<{ email: string }>(
+      `SELECT u.email FROM public.users u
+        JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
+        JOIN public.user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL
+       WHERE u.id = $1 AND u.status = 'active' LIMIT 1`,
+      [params.data.userId]
+    );
+    const targetEmail = targetEmailResult.rows[0]?.email;
+    const resetAt = new Date().toISOString();
+    const encryptedNotice = targetEmail && options.emailOutboxEncryptionKey
+      ? encryptSecurityEmailPayload({ type: "mfa_reset", email: targetEmail, resetAt }, options.emailOutboxEncryptionKey)
+      : null;
+    const notificationId = createId();
+    const dedupeKey = `mfa-reset:${params.data.userId}:${notificationId}`;
+
     // A single statement verifies recent MFA for the actor, locks an eligible
     // different Super Admin, resets the target factor, consumes recovery codes,
-    // revokes all target sessions, and writes the audit event atomically.
+    // revokes sessions, writes the audit event and enqueues its encrypted alert.
     const result = await options.database.query<{ resource_id: string; sessions_revoked: string; recovery_codes_invalidated: string }>(
       `WITH actor AS MATERIALIZED (
          SELECT u.id AS user_id
@@ -158,26 +175,25 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
          RETURNING resource_id,
                    (metadata->>'sessionsRevoked') AS sessions_revoked,
                    (metadata->>'recoveryCodesInvalidated') AS recovery_codes_invalidated
+       ),
+       queued_notice AS (
+         INSERT INTO public.email_outbox
+           (id, message_type, dedupe_key, payload_ciphertext, payload_nonce, payload_tag)
+         SELECT $4, 'mfa_reset', $5, $6, $7, $8
+           FROM audit_event
+          WHERE $9::boolean
+         ON CONFLICT (dedupe_key) DO NOTHING
+         RETURNING id
        )
        SELECT resource_id, sessions_revoked, recovery_codes_invalidated FROM audit_event`,
-      [hashOpaqueToken(actorToken), params.data.userId, createId()]
+      [
+        hashOpaqueToken(actorToken), params.data.userId, createId(), notificationId, dedupeKey,
+        encryptedNotice?.ciphertext ?? null, encryptedNotice?.nonce ?? null,
+        encryptedNotice?.tag ?? null, Boolean(encryptedNotice)
+      ]
     );
     const reset = result.rows[0];
     if (!reset) return reply.code(404).send({ error: "MFA Reset Unavailable", message: "The account is not eligible for this reset." });
-    const resetAt = new Date().toISOString();
-    if (options.emailOutboxEncryptionKey) {
-      try {
-        const target = await options.database.query<{ email: string }>(
-          "SELECT email FROM public.users WHERE id = $1 AND status = 'active' LIMIT 1", [reset.resource_id]
-        );
-        const email = target.rows[0]?.email;
-        if (email) await enqueueSecurityEmail(options.database, options.emailOutboxEncryptionKey, {
-          type: "mfa_reset", email, resetAt
-        }, `mfa-reset:${reset.resource_id}:${resetAt}`);
-      } catch (error) {
-        request.log.error({ err: error }, "Could not queue Super Admin MFA reset notification");
-      }
-    }
     return reply.send({
       reset: true,
       userId: reset.resource_id,
