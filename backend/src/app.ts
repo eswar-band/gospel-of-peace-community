@@ -3,6 +3,7 @@ import rateLimit from "@fastify/rate-limit";
 import type { AppConfig } from "./config/env.js";
 import { registerHealthRoutes, type DatabaseHealthCheck } from "./routes/health.js";
 import { registerAuthRoutes } from "./auth/routes.js";
+import { registerMfaRoutes } from "./auth/mfa-routes.js";
 import { registerTenantAuthorizationRoutes } from "./auth/tenant-authorization.js";
 import type { AuthDatabase, EmailDelivery } from "./auth/auth-service.js";
 import type { TransactionalDatabase } from "./auth/tenant-authorization.js";
@@ -58,8 +59,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     database: options.authDatabase,
     emailDelivery: options.emailDelivery,
     secureCookies: options.config.nodeEnv === "production",
-    publicBaseUrl: options.config.authPublicBaseUrl
+    publicBaseUrl: options.config.authPublicBaseUrl,
+    mfaEncryptionKey: options.config.mfaEncryptionKey
   });
+  await registerMfaRoutes(app, { database: options.authDatabase, encryptionKey: options.config.mfaEncryptionKey });
   await registerTenantAuthorizationRoutes(app, options.authorizationDatabase);
   return app;
 }
