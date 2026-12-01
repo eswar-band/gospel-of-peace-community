@@ -148,6 +148,8 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       }
       await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: Boolean(body.recoveryCode) });
     }
+    const previousToken = parseSessionCookie(request.headers.cookie);
+    if (previousToken) await options.database.query("UPDATE public.user_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [hashOpaqueToken(previousToken)]);
     const token = createOpaqueToken();
     await options.database.query(
       `INSERT INTO public.user_sessions (id, user_id, token_hash, expires_at)
