@@ -17,6 +17,19 @@ export function createSesEmailDelivery(region: string, fromAddress: string): Ema
         } }
       }));
     },
+    async sendMfaResetAlert({ email, resetAt }) {
+      await client.send(new SendEmailCommand({
+        FromEmailAddress: fromAddress,
+        Destination: { ToAddresses: [email] },
+        Content: { Simple: {
+          Subject: { Data: "Security alert: Super Admin MFA reset", Charset: "UTF-8" },
+          Body: {
+            Text: { Data: `An authorized platform administrator reset the multi-factor authentication (MFA) factor for your Gospel of Peace Super Admin account at ${resetAt} UTC. All active sessions were revoked. Sign in again and enroll a new authenticator before platform access is restored. If you did not expect this change, contact the platform security operator immediately.`, Charset: "UTF-8" },
+            Html: { Data: `<p>An authorized platform administrator reset the multi-factor authentication (MFA) factor for your Gospel of Peace Super Admin account at ${resetAt} UTC.</p><p>All active sessions were revoked. Sign in again and enroll a new authenticator before platform access is restored.</p><p>If you did not expect this change, contact the platform security operator immediately.</p>`, Charset: "UTF-8" }
+          }
+        } }
+      }));
+    },
     async sendLoginSecurityAlert({ email, lockedUntil }) {
       await client.send(new SendEmailCommand({
         FromEmailAddress: fromAddress,
