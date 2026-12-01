@@ -63,6 +63,12 @@ export async function processEmailOutboxBatch(
   workerId = randomUUID(),
   batchSize = 10
 ): Promise<number> {
+  await database.query(
+    `UPDATE public.email_outbox
+        SET status = 'dead', locked_until = NULL, locked_by = NULL,
+            last_error_code = COALESCE(last_error_code, 'LeaseExpiredAfterFinalAttempt'), updated_at = now()
+      WHERE status = 'sending' AND locked_until < now() AND attempts >= 8`
+  );
   const claimed = await database.query<OutboxRow>(
     `WITH candidates AS (
        SELECT id FROM public.email_outbox
