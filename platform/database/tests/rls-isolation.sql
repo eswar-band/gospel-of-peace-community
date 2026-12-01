@@ -46,7 +46,7 @@ BEGIN
     RAISE EXCEPTION 'Runtime role must not manage platform-level role assignments';
   END IF;
 END
-$;
+$$;
 INSERT INTO public.audit_logs/ (id, tenant_id, actor_user_id, action, resource_type, outcome)
 VALUES ('30000000-0000-4000-8000-000000000034', NULL,
         '10000000-0000-4000-8000-000000000011', 'test.platform_audit', 'platform_security', 'success');
