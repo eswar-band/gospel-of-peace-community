@@ -16,6 +16,12 @@ const envSchema = z.object({
   if (value.NODE_ENV === "production" && !value.DATABASE_URL) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DATABASE_URL"], message: "DATABASE_URL is required in production" });
   }
+  if (value.NODE_ENV === "production" && !value.MFA_ENCRYPTION_KEY) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MFA_ENCRYPTION_KEY"], message: "MFA_ENCRYPTION_KEY is required in production" });
+  }
+  if (value.MFA_ENCRYPTION_KEY && Buffer.from(value.MFA_ENCRYPTION_KEY, "base64").length !== 32) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MFA_ENCRYPTION_KEY"], message: "MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key" });
+  }
 });
 
 export type AppConfig = {
