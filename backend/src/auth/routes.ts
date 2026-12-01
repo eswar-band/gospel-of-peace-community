@@ -112,17 +112,61 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     const result = await options.database.query<{
       id: string; password_hash: string | null; status: string; email_verified_at: Date | string | null;
       is_super_admin: boolean; mfa_enabled_at: Date | null; secret_ciphertext: Buffer | null;
-      secret_nonce: Buffer | null; secret_tag: Buffer | null;
+      secret_nonce: Buffer | null; secret_tag: Buffer | null; locked_until: Date | string | null;
     }>(
       `SELECT u.id, u.password_hash, u.status, u.email_verified_at,
          EXISTS (SELECT 1 FROM public.platform_user_roles r WHERE r.user_id = u.id AND r.role_key = 'super_admin') AS is_super_admin,
-         m.enabled_at AS mfa_enabled_at, m.secret_ciphertext, m.secret_nonce, m.secret_tag
+         m.enabled_at AS mfa_enabled_at, m.secret_ciphertext, m.secret_nonce, m.secret_tag,
+         sec.locked_until
        FROM public.users u LEFT JOIN public.user_mfa m ON m.user_id = u.id
+       LEFT JOIN public.user_auth_security sec ON sec.user_id = u.id
        WHERE u.email_normalized = $1 LIMIT 1`, [email]);
     const user = result.rows[0];
     const passwordHashToCheck = user?.password_hash ?? await DUMMY_PASSWORD_HASH;
     const passwordValid = await verifyPassword(passwordHashToCheck, body.password);
-    if (!user || !passwordValid || user.status !== "active" || !user.email_verified_at) {
+    const currentlyLocked = Boolean(user?.locked_until && new Date(user.locked_until).getTime() > Date.now());
+    const recordFailedAttempt = async (): Promise<void> => {
+      if (!user) return;
+      const locked = await options.database!.query<{ locked_until: Date; newly_locked: boolean }>(
+        `INSERT INTO public.user_auth_security
+           (user_id, failed_attempts, window_started_at, last_failure_at, locked_until)
+         VALUES ($1, 1, now(), now(), NULL)
+         ON CONFLICT (user_id) DO UPDATE SET
+           failed_attempts = CASE
+             WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes' THEN 1
+             ELSE public.user_auth_security.failed_attempts + 1 END,
+           window_started_at = CASE
+             WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes' THEN now()
+             ELSE public.user_auth_security.window_started_at END,
+           last_failure_at = now(),
+           locked_until = CASE
+             WHEN public.user_auth_security.locked_until > now() THEN public.user_auth_security.locked_until
+             WHEN (CASE WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes'
+                        THEN 1 ELSE public.user_auth_security.failed_attempts + 1 END) >= 5
+               THEN now() + interval '15 minutes'
+             ELSE NULL END,
+           updated_at = now()
+         RETURNING locked_until,
+           (locked_until IS NOT NULL AND locked_until > now()
+             AND (failed_attempts = 5 OR locked_until > now() + interval '14 minutes 59 seconds')) AS newly_locked`,
+        [user.id]);
+      const lock = locked.rows[0];
+      if (lock?.newly_locked) {
+        await writePlatformAuditEvent(options.database!, user.id, "auth.account_temporarily_locked", "denied");
+        if (options.emailDelivery?.sendLoginSecurityAlert) {
+          try {
+            await options.emailDelivery.sendLoginSecurityAlert({
+              email: user.email,
+              lockedUntil: new Date(lock.locked_until).toISOString()
+            });
+          } catch (error) {
+            request.log.error({ err: error }, "Login security alert delivery failed");
+          }
+        }
+      }
+    };
+    if (!user || !passwordValid || user.status !== "active" || !user.email_verified_at || currentlyLocked) {
+      if (user && !currentlyLocked && (!passwordValid || user.status !== "active" || !user.email_verified_at)) await recordFailedAttempt();
       return reply.code(401).send({ error: "Invalid Credentials", message: "Email or password is incorrect, or the account is not verified." });
     }
     if (user.is_super_admin && user.mfa_enabled_at) {
@@ -154,11 +198,19 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
         validMfa = Boolean(consumed.rows[0]);
       }
       if (!validMfa) {
+        await recordFailedAttempt();
         await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_denied", "denied");
         return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });
       }
       await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: Boolean(body.recoveryCode) });
     }
+    await options.database.query(
+      `INSERT INTO public.user_auth_security (user_id, failed_attempts, updated_at)
+       VALUES ($1, 0, now())
+       ON CONFLICT (user_id) DO UPDATE SET
+         failed_attempts = 0, window_started_at = NULL, locked_until = NULL,
+         last_failure_at = NULL, updated_at = now()`,
+      [user.id]);
     const previousToken = parseSessionCookie(request.headers.cookie);
     if (previousToken) await options.database.query("UPDATE public.user_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [hashOpaqueToken(previousToken)]);
     const token = createOpaqueToken();
