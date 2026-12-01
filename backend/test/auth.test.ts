@@ -40,6 +40,7 @@ describe("authentication routes", () => {
     const response = await app.inject({
       method: "POST",
       url: "/auth/register",
+      headers: { origin: "https://church.example.org" },
       payload: { email: "person@example.org", password: "short" }
     });
     expect(response.statusCode).toBe(400);
@@ -52,6 +53,7 @@ describe("authentication routes", () => {
     const response = await app.inject({
       method: "POST",
       url: "/auth/register",
+      headers: { origin: "https://church.example.org" },
       payload: { email: "person@example.org", password: "a-long-test-password-123" }
     });
     expect(response.statusCode).toBe(503);
@@ -77,6 +79,7 @@ describe("authentication routes", () => {
     const response = await app.inject({
       method: "POST",
       url: "/auth/register",
+      headers: { origin: "https://church.example.org" },
       payload: { email: "Person@Example.org", password: "a-long-test-password-123" }
     });
     expect(response.statusCode).toBe(202);
@@ -99,6 +102,7 @@ describe("authentication routes", () => {
     const response = await app.inject({
       method: "POST",
       url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
       payload: { email: "person@example.org", password: "a-long-test-password-123" }
     });
     expect(response.statusCode).toBe(200);
