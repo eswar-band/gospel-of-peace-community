@@ -25,7 +25,7 @@ Initial Node.js + TypeScript backend foundation. It is isolated in `backend/` so
 
 ## Configuration
 
-Set `DATABASE_URL`, `DATABASE_SSL`, `AWS_REGION`, `AUTH_EMAIL_FROM`, `AUTH_PUBLIC_BASE_URL`, and `MFA_ENCRYPTION_KEY`. Production startup validates that the MFA key decodes to exactly 32 bytes. Rotate it through a planned migration/re-encryption procedure; changing it directly will make existing MFA secrets unreadable. SES sender/domain verification and production access are separate AWS setup tasks. Use service-role credentials, never committed access keys.
+Set `DATABASE_URL`, `DATABASE_SSL`, `AWS_REGION`, `AUTH_EMAIL_FROM`, `AUTH_PUBLIC_BASE_URL`, `MFA_ENCRYPTION_KEY`, and a separate `EMAIL_OUTBOX_ENCRYPTION_KEY`. Production startup validates that both encryption keys decode to exactly 32 bytes. Generate each independently with `openssl rand -base64 32`; do not reuse the MFA key for queued email payloads. Rotate it through a planned migration/re-encryption procedure; changing it directly will make existing MFA secrets unreadable. SES sender/domain verification and production access are separate AWS setup tasks. Use service-role credentials, never committed access keys.
 
 Apply Flyway migrations through `V0008__encrypted_email_outbox.sql` in order. The API requires a least-privilege login that is a member of `gpc_app_runtime`, not a table owner or BYPASSRLS role.
 
