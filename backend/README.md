@@ -20,7 +20,7 @@ Initial Node.js + TypeScript backend foundation. It is isolated in `backend/` so
 - `POST /auth/logout` requires an exact Origin match to the configured `AUTH_PUBLIC_BASE_URL` origin. Reuse this strict-origin pattern for future cookie-authenticated state-changing routes; do not treat Origin as identity or authorization.
 - `GET /tenant/context` demonstrates tenant-scoped authorization. It resolves the session, opens a database transaction, sets the validated tenant using transaction-local `set_config('app.tenant_id', $1, true)`, and checks an active membership under RLS. A global `super_admin` platform role is checked separately; otherwise only active `church_admin` or `member` membership in the resolved tenant is accepted.
 - The transaction is always committed/rolled back and its client released. Transaction-local tenant context cannot leak through the connection pool.
-- Reuse `resolveTenantAuthorization` in protected tenant routes. It is a request-level guard foundation, not a substitute for action-specific permission checks. Do not expose tenant-owned data without applying it and the appropriate role/permission check.
+- Reuse `resolveTenantAuthorization` in protected tenant routes. For any tenant-owned SQL, pass the operation as its `withinTenantTransaction` callback; the callback runs before commit while the transaction-local RLS context is still active. Do not perform tenant-owned queries after the helper returns. Apply action-specific role/permission checks inside the callback as well.
 
 ## Configuration
 
