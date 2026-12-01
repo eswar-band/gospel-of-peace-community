@@ -5,6 +5,7 @@ CREATE TABLE public.user_auth_security (
   window_started_at timestamptz,
   locked_until timestamptz,
   last_failure_at timestamptz,
+  lockout_alerted_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 GRANT SELECT, INSERT, UPDATE ON public.user_auth_security TO gpc_app_runtime;
