@@ -91,3 +91,8 @@ Do not build bulk newsletters, promotional campaigns, marketing automation or ge
 - [ADR-005: Content languages](ADR-005-content-languages.md)
 - [ADR-006: Privacy, data residency and compliance](ADR-006-privacy-data-residency-compliance.md)
 - [ADR-001: Render hosting](ADR-001-render-hosting.md)
+
+
+### Durable security-alert outbox
+
+Account-lockout and Super Admin MFA-reset security alerts are persisted as AES-256-GCM-encrypted payloads in a PostgreSQL outbox using a dedicated 32-byte key separate from the MFA key. Workers claim pending or lease-expired rows with `FOR UPDATE SKIP LOCKED`, use bounded exponential retry delays, and move exhausted rows to a dead-letter state. Processing is at-least-once: provider acceptance followed by a worker crash before the database records success can cause a duplicate. Operators must monitor and review dead-letter rows. Encryption-key rotation requires a planned re-encryption of pending payloads.
