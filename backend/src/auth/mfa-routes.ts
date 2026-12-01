@@ -21,6 +21,8 @@ async function requireSuperAdmin(database: AuthDatabase, cookie: string | undefi
       JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
         AND s.idle_expires_at > now() AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+        AND (NOT EXISTS (SELECT 1 FROM public.user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL)
+             OR s.mfa_verified_at > now() - interval '10 minutes')
       LIMIT 1`, [hashOpaqueToken(token)]);
   const user = result.rows[0];
   return user ? { userId: user.user_id, email: user.email } : null;
@@ -34,7 +36,11 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     const secret = generateTotpSecret();
     const encrypted = encryptTotpSecret(secret, options.encryptionKey);
     await options.database.query(
-      `INSERT INTO public.user_mfa (user_id, secret_ciphertext, secret_nonce, secret_tag, enabled_at)
+      `WITH invalidated_codes AS (
+         UPDATE public.user_mfa_recovery_codes SET used_at = now()
+          WHERE user_id = $1 AND used_at IS NULL
+       )
+       INSERT INTO public.user_mfa (user_id, secret_ciphertext, secret_nonce, secret_tag, enabled_at)
        VALUES ($1,$2,$3,$4,NULL)
        ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext,
          secret_nonce = EXCLUDED.secret_nonce, secret_tag = EXCLUDED.secret_tag,
