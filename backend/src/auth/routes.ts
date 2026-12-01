@@ -12,7 +12,7 @@ const registerSchema = z.object({ email: z.string().email().max(320), password: 
 const emailSchema = z.object({ email: z.string().email().max(320) }).strict();
 const tokenSchema = z.object({ token: z.string().min(40).max(64) }).strict();
 const resetSchema = z.object({ token: z.string().min(40).max(64), password: z.string().min(12).max(128) }).strict();
-const loginSchema = z.object({ email: z.string().email().max(320), password: z.string().min(1).max(128), totpCode: z.string().regex(/^\\d{6}$/).optional(), recoveryCode: z.string().min(8).max(32).optional() }).strict().refine(value => !(value.totpCode && value.recoveryCode));
+const loginSchema = z.object({ email: z.string().email().max(320), password: z.string().min(1).max(128), totpCode: z.string().regex(/^\d{6}$/).optional(), recoveryCode: z.string().min(8).max(32).optional() }).strict().refine(value => !(value.totpCode && value.recoveryCode));
 
 export interface AuthRouteOptions {
   database?: AuthDatabase;
