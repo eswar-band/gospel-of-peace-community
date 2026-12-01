@@ -37,7 +37,7 @@ Use a disposable PostgreSQL database with migrations already applied. The dispos
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f platform/database/tests/rls-isolation.sql
 ~~~
 
-The test creates two tenants and fixture records, switches to the restricted runtime role, checks missing-context denial, verifies tenant A cannot read/update tenant B membership or audit rows, checks a cross-tenant insert is rejected, and confirms active verified hostnames are visible to the pre-tenant resolver. It rolls back all fixtures.
+The test creates two tenants and fixture records, switches to the restricted runtime role, checks missing-context denial, verifies tenant A cannot read/update tenant B membership or audit rows, checks a cross-tenant insert is rejected, confirms active verified hostnames are visible to the pre-tenant resolver, verifies the runtime role cannot update/delete/truncate audit logs, and confirms a registered Super Admin actor can create a platform audit event. It rolls back all fixtures.
 
 ## Tenant context contract
 
