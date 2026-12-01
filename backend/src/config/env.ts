@@ -11,13 +11,20 @@ const envSchema = z.object({
   AWS_REGION: z.string().min(1).optional(),
   AUTH_EMAIL_FROM: z.string().email().optional(),
   AUTH_PUBLIC_BASE_URL: z.string().url().optional(),
-  MFA_ENCRYPTION_KEY: z.string().optional()
+  MFA_ENCRYPTION_KEY: z.string().optional(),
+  EMAIL_OUTBOX_ENCRYPTION_KEY: z.string().optional()
 }).superRefine((value, ctx) => {
   if (value.NODE_ENV === "production" && !value.DATABASE_URL) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DATABASE_URL"], message: "DATABASE_URL is required in production" });
   }
   if (value.NODE_ENV === "production" && !value.MFA_ENCRYPTION_KEY) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MFA_ENCRYPTION_KEY"], message: "MFA_ENCRYPTION_KEY is required in production" });
+  }
+  if (value.NODE_ENV === "production" && !value.EMAIL_OUTBOX_ENCRYPTION_KEY) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["EMAIL_OUTBOX_ENCRYPTION_KEY"], message: "EMAIL_OUTBOX_ENCRYPTION_KEY is required in production" });
+  }
+  if (value.EMAIL_OUTBOX_ENCRYPTION_KEY && Buffer.from(value.EMAIL_OUTBOX_ENCRYPTION_KEY, "base64").length !== 32) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["EMAIL_OUTBOX_ENCRYPTION_KEY"], message: "EMAIL_OUTBOX_ENCRYPTION_KEY must be a base64-encoded 32-byte key" });
   }
   if (value.MFA_ENCRYPTION_KEY && Buffer.from(value.MFA_ENCRYPTION_KEY, "base64").length !== 32) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MFA_ENCRYPTION_KEY"], message: "MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key" });
@@ -35,6 +42,7 @@ export type AppConfig = {
   authEmailFrom?: string;
   authPublicBaseUrl?: string;
   mfaEncryptionKey?: string;
+  emailOutboxEncryptionKey?: string;
 };
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -53,6 +61,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     awsRegion: parsed.data.AWS_REGION,
     authEmailFrom: parsed.data.AUTH_EMAIL_FROM,
     authPublicBaseUrl: parsed.data.AUTH_PUBLIC_BASE_URL,
-    mfaEncryptionKey: parsed.data.MFA_ENCRYPTION_KEY
+    mfaEncryptionKey: parsed.data.MFA_ENCRYPTION_KEY,
+    emailOutboxEncryptionKey: parsed.data.EMAIL_OUTBOX_ENCRYPTION_KEY
   };
 }
