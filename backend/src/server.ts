@@ -15,7 +15,8 @@ async function main(): Promise<void> {
     tenantDatabase: database,
     authDatabase: database,
     authorizationDatabase: database,
-    emailDelivery
+    emailDelivery,
+    emailOutboxEncryptionKey: config.emailOutboxEncryptionKey
   });
 
   const shutdown = async (signal: string): Promise<void> => {
