@@ -74,6 +74,10 @@ export async function verifyPassword(passwordHash: string, password: string): Pr
   }
 }
 
+// One valid Argon2id hash keeps unknown-account login attempts on a similar
+// password-verification path without storing or exposing a real credential.
+export const DUMMY_PASSWORD_HASH = hashPassword("gpc-dummy-password-not-for-authentication");
+
 export async function findSessionUser(
   database: AuthDatabase,
   sessionToken: string
