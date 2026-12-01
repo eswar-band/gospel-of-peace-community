@@ -93,8 +93,8 @@ describe("authentication routes", () => {
   it("sets an HttpOnly session cookie after a verified account signs in", async () => {
     const passwordHash = await hashPassword("a-long-test-password-123");
     const query = vi.fn(async (sql: string) => {
-      if (sql.includes("FROM public.users WHERE email_normalized")) {
-        return { rows: [{ id: "user-1", password_hash: passwordHash, status: "active", email_verified_at: new Date() }] };
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return { rows: [{ id: "user-1", password_hash: passwordHash, status: "active", email_verified_at: new Date(), is_super_admin: false, mfa_enabled_at: null, secret_ciphertext: null, secret_nonce: null, secret_tag: null }] };
       }
       return { rows: [] };
     });
