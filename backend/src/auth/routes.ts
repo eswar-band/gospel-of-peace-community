@@ -114,7 +114,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       is_super_admin: boolean; mfa_enabled_at: Date | null; secret_ciphertext: Buffer | null;
       secret_nonce: Buffer | null; secret_tag: Buffer | null; locked_until: Date | string | null;
     }>(
-      `SELECT u.id, u.password_hash, u.status, u.email_verified_at,
+      `SELECT u.id, u.email, u.password_hash, u.status, u.email_verified_at,
          EXISTS (SELECT 1 FROM public.platform_user_roles r WHERE r.user_id = u.id AND r.role_key = 'super_admin') AS is_super_admin,
          m.enabled_at AS mfa_enabled_at, m.secret_ciphertext, m.secret_nonce, m.secret_tag,
          sec.locked_until
