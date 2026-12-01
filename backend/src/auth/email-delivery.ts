@@ -17,6 +17,19 @@ export function createSesEmailDelivery(region: string, fromAddress: string): Ema
         } }
       }));
     },
+    async sendLoginSecurityAlert({ email, lockedUntil }) {
+      await client.send(new SendEmailCommand({
+        FromEmailAddress: fromAddress,
+        Destination: { ToAddresses: [email] },
+        Content: { Simple: {
+          Subject: { Data: "Security alert: sign-in temporarily locked", Charset: "UTF-8" },
+          Body: {
+            Text: { Data: `We temporarily locked sign-in to your Gospel of Peace account after repeated unsuccessful attempts. The lock expires at ${lockedUntil} UTC. If this was not you, reset your password and contact platform support.`, Charset: "UTF-8" },
+            Html: { Data: `<p>We temporarily locked sign-in to your Gospel of Peace account after repeated unsuccessful attempts.</p><p>The lock expires at ${lockedUntil} UTC.</p><p>If this was not you, reset your password and contact platform support.</p>`, Charset: "UTF-8" }
+          }
+        } }
+      }));
+    },
     async sendPasswordResetEmail({ email, resetUrl }) {
       await client.send(new SendEmailCommand({
         FromEmailAddress: fromAddress,
