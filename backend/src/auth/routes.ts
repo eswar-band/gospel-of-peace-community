@@ -142,7 +142,11 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
           [user.id, hashRecoveryCode(body.recoveryCode)]);
         validMfa = Boolean(consumed.rows[0]);
       }
-      if (!validMfa) {\n        await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_denied", "denied");\n        return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });\n      }\n      await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: Boolean(body.recoveryCode) });
+      if (!validMfa) {
+        await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_denied", "denied");
+        return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });
+      }
+      await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: Boolean(body.recoveryCode) });
     }
     const token = createOpaqueToken();
     await options.database.query(
