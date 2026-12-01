@@ -7,7 +7,10 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   DATABASE_URL: z.string().url().optional(),
-  DATABASE_SSL: z.enum(["true", "false"]).default("false")
+  DATABASE_SSL: z.enum(["true", "false"]).default("false"),
+  AWS_REGION: z.string().min(1).optional(),
+  AUTH_EMAIL_FROM: z.string().email().optional(),
+  AUTH_PUBLIC_BASE_URL: z.string().url().optional()
 }).superRefine((value, ctx) => {
   if (value.NODE_ENV === "production" && !value.DATABASE_URL) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DATABASE_URL"], message: "DATABASE_URL is required in production" });
@@ -21,6 +24,9 @@ export type AppConfig = {
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
   databaseUrl?: string;
   databaseSsl: boolean;
+  awsRegion?: string;
+  authEmailFrom?: string;
+  authPublicBaseUrl?: string;
 };
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -35,6 +41,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     port: parsed.data.PORT,
     logLevel: parsed.data.LOG_LEVEL,
     databaseUrl: parsed.data.DATABASE_URL,
-    databaseSsl: parsed.data.DATABASE_SSL === "true"
+    databaseSsl: parsed.data.DATABASE_SSL === "true",
+    awsRegion: parsed.data.AWS_REGION,
+    authEmailFrom: parsed.data.AUTH_EMAIL_FROM,
+    authPublicBaseUrl: parsed.data.AUTH_PUBLIC_BASE_URL
   };
 }
