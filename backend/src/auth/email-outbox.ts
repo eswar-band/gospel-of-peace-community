@@ -91,6 +91,7 @@ export async function processEmailOutboxBatch(
   for (const row of claimed.rows) {
     try {
       const payload = decryptPayload(row, encodedKey);
+      if (payload.type !== row.message_type) throw new Error("Queued email type does not match authenticated payload");
       if (payload.type === "login_lockout") {
         if (!delivery.sendLoginSecurityAlert) throw new Error("Delivery adapter does not support login-lockout alerts");
         await delivery.sendLoginSecurityAlert({ email: payload.email, lockedUntil: payload.lockedUntil });
