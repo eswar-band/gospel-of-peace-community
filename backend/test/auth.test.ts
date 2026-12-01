@@ -271,11 +271,12 @@ describe("Super Admin MFA administrative recovery", () => {
     expect(resetSql).toContain("UPDATE public.user_mfa_recovery_codes");
     expect(resetSql).toContain("UPDATE public.user_sessions");
     expect(resetSql).toContain("INSERT INTO public.audit_logs");
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("WITH actor AS MATERIALIZED"), [
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("WITH actor AS MATERIALIZED"), expect.arrayContaining([
       hashOpaqueToken(actorSession),
       "00000000-0000-4000-8000-000000000099",
       expect.any(String)
-    ]);
+    ]));
+    expect(statements.some(sql => sql.includes("INSERT INTO public.email_outbox"))).toBe(true);
     await app.close();
   });
 
