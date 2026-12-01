@@ -1,10 +1,15 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { AppConfig } from "./config/env.js";
 import { registerHealthRoutes, type DatabaseHealthCheck } from "./routes/health.js";
+import {
+  resolveTenantForHost,
+  type TenantResolutionDatabase
+} from "./tenancy/tenant-resolver.js";
 
 export interface BuildAppOptions {
   config: AppConfig;
   database?: DatabaseHealthCheck;
+  tenantDatabase?: TenantResolutionDatabase;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -14,6 +19,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       redact: ["req.headers.authorization", "req.headers.cookie"]
     },
     disableRequestLogging: false
+  });
+
+  app.decorateRequest("tenant", null);
+  app.addHook("onRequest", async request => {
+    // Resolve from the direct Host header only. Do not use client-controlled
+    // tenant IDs or forwarded-host headers as tenant identity.
+    request.tenant = await resolveTenantForHost(
+      request.headers.host,
+      options.tenantDatabase
+    );
   });
 
   app.setErrorHandler((error, request, reply) => {
