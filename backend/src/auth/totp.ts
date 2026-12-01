@@ -23,22 +23,29 @@ function decodeBase32(value: string): Buffer {
   for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
   return Buffer.from(bytes);
 }
-export function verifyTotp(secret: string, code: string, now = Date.now()): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+export function matchingTotpCounter(secret: string, code: string, now = Date.now()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const key = decodeBase32(secret);
   const counter = Math.floor(now / 1000 / STEP_SECONDS);
+  let matchedCounter: number | null = null;
+  // Check the full drift window and select the greatest match. This makes the
+  // database's monotonic counter check safe even in the rare case of collisions.
   for (const offset of [-1, 0, 1]) {
+    const candidate = counter + offset;
+    if (candidate < 0) continue;
     const message = Buffer.alloc(8);
-    message.writeBigUInt64BE(BigInt(counter + offset));
+    message.writeBigUInt64BE(BigInt(candidate));
     const digest = createHmac("sha1", key).update(message).digest();
     const index = digest[digest.length - 1]! & 0x0f;
     const binary = ((digest[index]! & 0x7f) << 24) | ((digest[index + 1]! & 0xff) << 16) |
       ((digest[index + 2]! & 0xff) << 8) | (digest[index + 3]! & 0xff);
-    const expected = String(binary % 1_000_000).padStart(6, "0");
-    const a = Buffer.from(expected), b = Buffer.from(code);
-    if (timingSafeEqual(a, b)) return true;
+    const expected = Buffer.from(String(binary % 1_000_000).padStart(6, "0"));
+    if (timingSafeEqual(expected, Buffer.from(code))) matchedCounter = candidate;
   }
-  return false;
+  return matchedCounter;
+}
+export function verifyTotp(secret: string, code: string, now = Date.now()): boolean {
+  return matchingTotpCounter(secret, code, now) !== null;
 }
 export function encryptTotpSecret(secret: string, keyBase64: string): { ciphertext: Buffer; nonce: Buffer; tag: Buffer } {
   const key = Buffer.from(keyBase64, "base64");
