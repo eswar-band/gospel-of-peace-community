@@ -27,7 +27,8 @@ const config: AppConfig = {
   port: 3001,
   logLevel: "silent",
   databaseSsl: false,
-  authPublicBaseUrl: "https://church.example.org"
+  authPublicBaseUrl: "https://church.example.org",
+  emailOutboxEncryptionKey: Buffer.alloc(32, 7).toString("base64")
 };
 
 describe("authentication primitives", () => {
@@ -149,14 +150,7 @@ describe("authentication routes", () => {
       }
       return { rows: [] };
     });
-    const alert = vi.fn().mockResolvedValue(undefined);
-    const app = await buildApp({
-      config, authDatabase: { query },
-      emailDelivery: {
-        sendVerificationEmail: vi.fn(), sendPasswordResetEmail: vi.fn(),
-        sendLoginSecurityAlert: alert
-      }
-    });
+    const app = await buildApp({ config, authDatabase: { query } });
     const response = await app.inject({
       method: "POST", url: "/auth/login",
       headers: { origin: "https://church.example.org" },
@@ -164,8 +158,9 @@ describe("authentication routes", () => {
     });
     expect(response.statusCode).toBe(401);
     expect(queries.some(sql => sql.includes("interval '15 minutes'"))).toBe(true);
-    expect(alert).toHaveBeenCalledOnce();
-    expect(alert.mock.calls[0]?.[0].email).toBe("person@example.org");
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO public.email_outbox"), expect.arrayContaining([
+      expect.any(String), "login_lockout", expect.any(Buffer), expect.any(Buffer), expect.any(Buffer), expect.any(String)
+    ]));
     await app.close();
   });
 
@@ -248,12 +243,10 @@ describe("Super Admin MFA administrative recovery", () => {
         return { rows: [{ resource_id: "target-admin-id", sessions_revoked: "2", recovery_codes_invalidated: "8" }] };
       }
       if (sql.includes("SELECT email FROM public.users")) return { rows: [{ email: "target@example.org" }] };
+      if (sql.includes("INSERT INTO public.email_outbox")) return { rows: [{ id: "outbox-id" }] };
       return { rows: [{ user_id: "actor-admin-id", email: "actor@example.org" }] };
     });
-    const sendMfaResetAlert = vi.fn().mockResolvedValue(undefined);
-    const app = await buildApp({ config, authDatabase: { query }, emailDelivery: {
-      sendVerificationEmail: vi.fn(), sendPasswordResetEmail: vi.fn(), sendMfaResetAlert
-    } });
+    const app = await buildApp({ config, authDatabase: { query } });
     const response = await app.inject({
       method: "POST",
       url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
@@ -264,8 +257,7 @@ describe("Super Admin MFA administrative recovery", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(sendMfaResetAlert).toHaveBeenCalledOnce();
-    expect(sendMfaResetAlert).toHaveBeenCalledWith({ email: "target@example.org", resetAt: expect.any(String) });
+    expect(statements.some(sql => sql.includes("INSERT INTO public.email_outbox"))).toBe(true);
     expect(response.json()).toMatchObject({
       reset: true,
       userId: "target-admin-id",
