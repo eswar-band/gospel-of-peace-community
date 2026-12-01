@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import type { AppConfig } from "../src/config/env.js";
 import { hashPassword, hashOpaqueToken, parseSessionCookie } from "../src/auth/auth-service.js";
+import { encryptTotpSecret } from "../src/auth/totp.js";
 
 const config: AppConfig = {
   nodeEnv: "test",
@@ -111,6 +112,35 @@ describe("authentication routes", () => {
     expect(response.headers["set-cookie"]).toContain("SameSite=Lax");
     await app.close();
   });
+  it("requires a second factor when a Super Admin has enrolled MFA", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    const key = Buffer.alloc(32, 9).toString("base64");
+    const encrypted = encryptTotpSecret("JBSWY3DPEHPK3PXP", key);
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return { rows: [{
+          id: "admin-1", password_hash: passwordHash, status: "active",
+          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
+          secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+        }] };
+      }
+      return { rows: [] };
+    });
+    const app = await buildApp({ config: { ...config, mfaEncryptionKey: key }, authDatabase: { query } });
+    const response = await app.inject({
+      method: "POST", url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
+      payload: { email: "admin@example.org", password: "a-long-test-password-123" }
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error).toBe("MFA Required");
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO public.audit_logs"),
+      expect.any(Array)
+    );
+    await app.close();
+  });
+
 });
 
 
