@@ -45,7 +45,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T | null {
   return parsed.success ? parsed.data : null;
 }
 
-function unavailable(reply: FastifyReply): unknown {
+function unavailable(reply: FastifyReply): FastifyReply {
   return reply.code(503).send({
     error: "Authentication Unavailable",
     message: "Authentication is not configured."
