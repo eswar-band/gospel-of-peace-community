@@ -29,6 +29,11 @@ BEGIN
   IF bypass_rls OR superuser THEN
     RAISE EXCEPTION 'Runtime role must not be superuser or have BYPASSRLS';
   END IF;
+  IF NOT has_table_privilege(current_user, 'public.email_outbox', 'SELECT')
+     OR NOT has_table_privilege(current_user, 'public.email_outbox', 'INSERT')
+     OR NOT has_table_privilege(current_user, 'public.email_outbox', 'UPDATE') THEN
+    RAISE EXCEPTION 'Runtime role is missing encrypted email outbox grants';
+  END IF;
   IF NOT has_table_privilege(current_user, 'public.user_auth_security', 'SELECT')
      OR NOT has_table_privilege(current_user, 'public.user_auth_security', 'INSERT')
      OR NOT has_table_privilege(current_user, 'public.user_auth_security', 'UPDATE') THEN
