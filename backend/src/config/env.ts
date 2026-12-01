@@ -17,9 +17,6 @@ const envSchema = z.object({
   if (value.NODE_ENV === "production" && !value.DATABASE_URL) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DATABASE_URL"], message: "DATABASE_URL is required in production" });
   }
-  if (value.NODE_ENV === "production" && !value.MFA_ENCRYPTION_KEY) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MFA_ENCRYPTION_KEY"], message: "MFA_ENCRYPTION_KEY is required in production" });
-  }
   if (value.NODE_ENV === "production" && !value.EMAIL_OUTBOX_ENCRYPTION_KEY) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["EMAIL_OUTBOX_ENCRYPTION_KEY"], message: "EMAIL_OUTBOX_ENCRYPTION_KEY is required in production" });
   }
@@ -45,11 +42,17 @@ export type AppConfig = {
   emailOutboxEncryptionKey?: string;
 };
 
-export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
+export function loadConfig(
+  source: NodeJS.ProcessEnv = process.env,
+  options: { requireMfaEncryptionKey?: boolean } = {}
+): AppConfig {
   const parsed = envSchema.safeParse(source);
   if (!parsed.success) {
     const details = parsed.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     throw new Error(`Invalid environment configuration: ${details}`);
+  }
+  if (parsed.data.NODE_ENV === "production" && options.requireMfaEncryptionKey !== false && !parsed.data.MFA_ENCRYPTION_KEY) {
+    throw new Error("Invalid environment configuration: MFA_ENCRYPTION_KEY is required in production");
   }
   return {
     nodeEnv: parsed.data.NODE_ENV,
