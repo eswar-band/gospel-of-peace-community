@@ -19,6 +19,7 @@ export interface BuildAppOptions {
   authDatabase?: AuthDatabase;
   authorizationDatabase?: TransactionalDatabase;
   emailDelivery?: EmailDelivery;
+  emailOutboxEncryptionKey?: string;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -60,9 +61,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     emailDelivery: options.emailDelivery,
     secureCookies: options.config.nodeEnv === "production",
     publicBaseUrl: options.config.authPublicBaseUrl,
-    mfaEncryptionKey: options.config.mfaEncryptionKey
+    mfaEncryptionKey: options.config.mfaEncryptionKey,
+    emailOutboxEncryptionKey: options.config.emailOutboxEncryptionKey
   });
-  await registerMfaRoutes(app, { database: options.authDatabase, encryptionKey: options.config.mfaEncryptionKey, emailDelivery: options.emailDelivery });
+  await registerMfaRoutes(app, { database: options.authDatabase, encryptionKey: options.config.mfaEncryptionKey, emailOutboxEncryptionKey: options.config.emailOutboxEncryptionKey });
   await registerTenantAuthorizationRoutes(app, options.authorizationDatabase);
   return app;
 }
