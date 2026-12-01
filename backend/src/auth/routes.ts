@@ -152,9 +152,9 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     if (previousToken) await options.database.query("UPDATE public.user_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [hashOpaqueToken(previousToken)]);
     const token = createOpaqueToken();
     await options.database.query(
-      `INSERT INTO public.user_sessions (id, user_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, now() + ($4 * interval '1 second'))`,
-      [createId(), user.id, hashOpaqueToken(token), SESSION_TTL_SECONDS]);
+      `INSERT INTO public.user_sessions (id, user_id, token_hash, expires_at, mfa_verified_at)
+       VALUES ($1, $2, $3, now() + ($4 * interval '1 second'), CASE WHEN $5 THEN now() ELSE NULL END)`,
+      [createId(), user.id, hashOpaqueToken(token), SESSION_TTL_SECONDS, Boolean(user.is_super_admin && user.mfa_enabled_at)]);
     await options.database.query("UPDATE public.users SET last_login_at = now(), updated_at = now() WHERE id = $1", [user.id]);
     reply.header("set-cookie", sessionCookie(token, options.secureCookies));
     return reply.send({ message: "Signed in successfully.", ...(user.is_super_admin && !user.mfa_enabled_at ? { mfaSetupRequired: true } : {}) });
