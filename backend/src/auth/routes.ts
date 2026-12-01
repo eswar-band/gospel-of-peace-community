@@ -8,6 +8,7 @@ import {
 } from "./auth-service.js";
 import { decryptTotpSecret, hashRecoveryCode, matchingTotpCounter } from "./totp.js";
 import { writePlatformAuditEvent } from "./audit.js";
+import { enqueueSecurityEmail } from "./email-outbox.js";
 
 const registerSchema = z.object({ email: z.string().email().max(320), password: z.string().min(12).max(128) }).strict();
 const emailSchema = z.object({ email: z.string().email().max(320) }).strict();
@@ -21,6 +22,7 @@ export interface AuthRouteOptions {
   secureCookies: boolean;
   publicBaseUrl?: string;
   mfaEncryptionKey?: string;
+  emailOutboxEncryptionKey?: string;
 }
 function parseBody<T>(schema: z.ZodType<T>, body: unknown): T | null {
   const parsed = schema.safeParse(body);
@@ -163,14 +165,14 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
         } else {
           request.log.warn({ userId: user.id }, "Account sign-in temporarily locked after repeated failures");
         }
-        if (options.emailDelivery?.sendLoginSecurityAlert) {
+        if (options.emailOutboxEncryptionKey) {
           try {
-            await options.emailDelivery.sendLoginSecurityAlert({
-              email: user.email,
-              lockedUntil: new Date(lock.locked_until).toISOString()
-            });
+            const lockedUntil = new Date(lock.locked_until).toISOString();
+            await enqueueSecurityEmail(options.database!, options.emailOutboxEncryptionKey, {
+              type: "login_lockout", email: user.email, lockedUntil
+            }, `login-lockout:${user.id}:${lockedUntil}`);
           } catch (error) {
-            request.log.error({ err: error }, "Login security alert delivery failed");
+            request.log.error({ err: error }, "Could not queue login security alert");
           }
         }
       }
