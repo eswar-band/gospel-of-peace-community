@@ -59,3 +59,22 @@ Never trust a client-supplied `tenant_id` as proof of access. Authenticated memb
 ## Deployment boundary
 
 This scaffold does not create or modify Render services, databases, domains, or environment variables. Deploy it as a separate Render Web Service only after staging configuration, database connectivity, migrations, and security checks are ready.
+
+## Authentication foundation
+
+The initial email/password endpoints are:
+
+- `POST /auth/register` — creates a pending account and emails a verification link.
+- `POST /auth/verify-email` — consumes a short-lived, single-use verification token.
+- `POST /auth/login` — verifies an active, email-verified account and issues a server-managed session cookie.
+- `POST /auth/logout` — revokes the current session and clears the cookie.
+- `GET /auth/me` — returns the signed-in user's basic account details.
+- `POST /auth/password/forgot` and `POST /auth/password/reset` — issue and consume single-use reset links; password reset revokes existing sessions.
+
+Passwords are hashed with Argon2id. Session and action tokens are generated from cryptographically secure random bytes; only SHA-256 token hashes are stored. Session cookies are HttpOnly, SameSite=Lax, and Secure in production. Authentication routes have IP-based rate limiting. AWS SES is used through a provider adapter for verification and password-reset email.
+
+Set `AWS_REGION`, `AUTH_EMAIL_FROM`, and `AUTH_PUBLIC_BASE_URL` in the backend environment. The SES sender/domain must be verified and production sending enabled in the selected AWS account/region. Use the AWS SDK default credential chain (for example, a narrowly scoped service role); do not commit access keys. `AUTH_PUBLIC_BASE_URL` must point to the web origin that will host the verification and reset pages.
+
+Apply Flyway migrations through `V0002__authentication_tokens_and_runtime_grants.sql` before enabling these endpoints. The runtime role receives the identity/session/token privileges needed by the current authentication query path. Review these grants and deploy with a dedicated least-privilege database login; never use a table owner or BYPASSRLS role for normal API traffic.
+
+This is the authentication primitive layer, not the completed authorization system. It does not yet establish tenant membership on each request, implement Super Admin MFA, provide the browser verification/reset pages, or configure SES in Render. Do not expose tenant-owned data or privileged admin routes until membership/role checks, tenant-aware RLS context, CSRF/origin policy, and security integration tests are implemented.
