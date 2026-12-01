@@ -19,7 +19,8 @@
     "pg": "^8.13.3",
     "zod": "^3.24.2",
     "@aws-sdk/client-sesv2": "^3.800.0",
-    "@fastify/rate-limit": "^10.2.1"
+    "@fastify/rate-limit": "^10.2.1",
+    "@node-rs/argon2": "^2.0.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
