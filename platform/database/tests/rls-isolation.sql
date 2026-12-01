@@ -27,10 +27,16 @@ BEGIN
   IF bypass_rls OR superuser THEN
     RAISE EXCEPTION 'Runtime role must not be superuser or have BYPASSRLS';
   END IF;
-  IF has_table_privilege(current_user, 'public.users', 'SELECT')
-     OR has_table_privilege(current_user, 'public.platform_user_roles', 'SELECT')
-     OR has_table_privilege(current_user, 'public.user_sessions', 'SELECT') THEN
-    RAISE EXCEPTION 'Runtime role has premature broad access to identity/session tables';
+  IF NOT has_table_privilege(current_user, 'public.users', 'SELECT')
+     OR NOT has_table_privilege(current_user, 'public.user_sessions', 'SELECT')
+     OR NOT has_table_privilege(current_user, 'public.auth_action_tokens', 'SELECT')
+     OR NOT has_table_privilege(current_user, 'public.platform_user_roles', 'SELECT') THEN
+    RAISE EXCEPTION 'Runtime role is missing the scoped authentication read grants';
+  END IF;
+  IF has_table_privilege(current_user, 'public.platform_user_roles', 'INSERT')
+     OR has_table_privilege(current_user, 'public.platform_user_roles', 'UPDATE')
+     OR has_table_privilege(current_user, 'public.platform_user_roles', 'DELETE') THEN
+    RAISE EXCEPTION 'Runtime role must not manage platform-level role assignments';
   END IF;
 END
 $$;
