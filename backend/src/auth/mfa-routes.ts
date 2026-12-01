@@ -77,7 +77,7 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
        )
        INSERT INTO public.user_mfa_recovery_codes (id, user_id, code_hash)
        SELECT value.id, enabled.user_id, value.code_hash
-         FROM enabled CROSS JOIN unnest($2::uuid[], $3::bytea[]) AS value(id, code_hash)
+         FROM enabled CROSS JOIN unnest($3::uuid[], $4::bytea[]) AS value(id, code_hash)
        RETURNING id`,
       [admin.userId, matchedCounter, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
     if (activation.rows.length !== recoveryCodes.length) {
