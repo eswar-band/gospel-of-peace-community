@@ -25,7 +25,7 @@ Initial Node.js + TypeScript backend foundation. It is isolated in `backend/` so
 
 ## Configuration
 
-Set `DATABASE_URL`, `DATABASE_SSL`, `AWS_REGION`, `AUTH_EMAIL_FROM`, and `AUTH_PUBLIC_BASE_URL` as appropriate. SES sender/domain verification and production access are separate AWS setup tasks. Use service-role credentials, never committed access keys.
+Set `DATABASE_URL`, `DATABASE_SSL`, `AWS_REGION`, `AUTH_EMAIL_FROM`, `AUTH_PUBLIC_BASE_URL`, and `MFA_ENCRYPTION_KEY`. Production startup validates that the MFA key decodes to exactly 32 bytes. Rotate it through a planned migration/re-encryption procedure; changing it directly will make existing MFA secrets unreadable. SES sender/domain verification and production access are separate AWS setup tasks. Use service-role credentials, never committed access keys.
 
 Apply Flyway migrations through `V0005__session_mfa_verification_timestamp.sql` in order. The API requires a least-privilege login that is a member of `gpc_app_runtime`, not a table owner or BYPASSRLS role.
 
