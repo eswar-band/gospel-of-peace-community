@@ -237,6 +237,85 @@ describe("authentication routes", () => {
 });
 
 
+describe("Super Admin MFA administrative recovery", () => {
+  const actorSession = "A".repeat(43);
+
+  it("allows a different recently MFA-verified Super Admin to reset an enrolled target", async () => {
+    const statements: string[] = [];
+    const query = vi.fn(async (sql: string) => {
+      statements.push(sql);
+      if (sql.includes("WITH actor AS MATERIALIZED")) {
+        return { rows: [{ resource_id: "target-admin-id", sessions_revoked: "2", recovery_codes_invalidated: "8" }] };
+      }
+      return { rows: [{ user_id: "actor-admin-id", email: "actor@example.org" }] };
+    });
+    const app = await buildApp({ config, authDatabase: { query } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
+      headers: {
+        origin: "https://church.example.org",
+        cookie: `gpc_session=${actorSession}`
+      }
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      reset: true,
+      userId: "target-admin-id",
+      sessionsRevoked: 2,
+      recoveryCodesInvalidated: 8
+    });
+    const resetSql = statements.find(sql => sql.includes("WITH actor AS MATERIALIZED")) ?? "";
+    expect(resetSql).toContain("s.mfa_verified_at > now() - interval '10 minutes'");
+    expect(resetSql).toContain("u.id <> (SELECT user_id FROM actor)");
+    expect(resetSql).toContain("r.role_key = 'super_admin'");
+    expect(resetSql).toContain("UPDATE public.user_mfa_recovery_codes");
+    expect(resetSql).toContain("UPDATE public.user_sessions");
+    expect(resetSql).toContain("INSERT INTO public.audit_logs");
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("WITH actor AS MATERIALIZED"), [
+      hashOpaqueToken(actorSession),
+      "00000000-0000-4000-8000-000000000099",
+      expect.any(String)
+    ]);
+    await app.close();
+  });
+
+  it("fails closed when the actor is not eligible or the target is not another enrolled Super Admin", async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("WITH actor AS MATERIALIZED")) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await buildApp({ config, authDatabase: { query } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
+      headers: {
+        origin: "https://church.example.org",
+        cookie: `gpc_session=${actorSession}`
+      }
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json().error).toBe("MFA Reset Unavailable");
+    await app.close();
+  });
+
+  it("does not attempt a reset without a valid session cookie", async () => {
+    const query = vi.fn();
+    const app = await buildApp({ config, authDatabase: { query } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
+      headers: { origin: "https://church.example.org" }
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(query).not.toHaveBeenCalled();
+    await app.close();
+  });
+});
+
 describe("authentication origin protection", () => {
   it("rejects cross-origin authentication POST requests", async () => {
     const app = await buildApp({ config });
