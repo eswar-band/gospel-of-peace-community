@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import {
   createId,
@@ -9,11 +9,11 @@ import {
   normalizeEmail,
   PASSWORD_RESET_TTL_MS,
   parseSessionCookie,
-  SESSION_COOKIE_NAME,
   SESSION_TTL_SECONDS,
   sessionCookie,
   clearSessionCookie,
   verifyPassword,
+  DUMMY_PASSWORD_HASH,
   type AuthDatabase,
   type EmailDelivery
 } from "./auth-service.js";
@@ -45,7 +45,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T | null {
   return parsed.success ? parsed.data : null;
 }
 
-function unavailable(reply: { code: (status: number) => { send: (payload: unknown) => unknown } }): unknown {
+function unavailable(reply: FastifyReply): unknown {
   return reply.code(503).send({
     error: "Authentication Unavailable",
     message: "Authentication is not configured."
@@ -72,7 +72,7 @@ export async function registerAuthRoutes(
   app: FastifyInstance,
   options: AuthRouteOptions
 ): Promise<void> {
-  app.post("/auth/register", async (request, reply) => {
+  app.post("/auth/register", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const body = parseBody(registerSchema, request.body);
     if (!body) return reply.code(400).send({ error: "Invalid Request", message: "Provide a valid email and a password of at least 12 characters." });
     if (!options.database || !options.emailDelivery || !options.publicBaseUrl) return unavailable(reply);
@@ -107,7 +107,7 @@ export async function registerAuthRoutes(
     return reply.code(202).send({ message: "If the address can be registered, verification instructions will be sent." });
   });
 
-  app.post("/auth/verify-email", async (request, reply) => {
+  app.post("/auth/verify-email", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const body = parseBody(tokenSchema, request.body);
     if (!body) return reply.code(400).send({ error: "Invalid Request", message: "A valid verification token is required." });
     if (!options.database) return unavailable(reply);
@@ -133,7 +133,7 @@ export async function registerAuthRoutes(
     return reply.send({ message: "Email address verified. You can now sign in." });
   });
 
-  app.post("/auth/login", async (request, reply) => {
+  app.post("/auth/login", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const body = parseBody(loginSchema, request.body);
     if (!body) return reply.code(400).send({ error: "Invalid Request", message: "Provide a valid email and password." });
     if (!options.database) return unavailable(reply);
@@ -144,9 +144,8 @@ export async function registerAuthRoutes(
       [email]
     );
     const user = result.rows[0];
-    const passwordValid = user?.password_hash
-      ? await verifyPassword(user.password_hash, body.password)
-      : await verifyPassword("$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$invalid", body.password);
+    const passwordHashToCheck = user?.password_hash ?? await DUMMY_PASSWORD_HASH;
+    const passwordValid = await verifyPassword(passwordHashToCheck, body.password);
     if (!user || !passwordValid || user.status !== "active" || !user.email_verified_at) {
       return reply.code(401).send({ error: "Invalid Credentials", message: "Email or password is incorrect, or the account is not verified." });
     }
@@ -198,7 +197,7 @@ export async function registerAuthRoutes(
     return reply.send({ user: { id: user.id, email: user.email } });
   });
 
-  app.post("/auth/password/forgot", async (request, reply) => {
+  app.post("/auth/password/forgot", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const body = parseBody(emailSchema, request.body);
     if (!body) return reply.code(400).send({ error: "Invalid Request", message: "Provide a valid email address." });
     if (!options.database || !options.emailDelivery || !options.publicBaseUrl) return unavailable(reply);
@@ -221,7 +220,7 @@ export async function registerAuthRoutes(
     return reply.code(202).send({ message: "If an eligible account exists, password-reset instructions will be sent." });
   });
 
-  app.post("/auth/password/reset", async (request, reply) => {
+  app.post("/auth/password/reset", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const body = parseBody(resetSchema, request.body);
     if (!body) return reply.code(400).send({ error: "Invalid Request", message: "Provide a valid reset token and a password of at least 12 characters." });
     if (!options.database) return unavailable(reply);
@@ -249,6 +248,3 @@ export async function registerAuthRoutes(
   });
 }
 
-export function requestHasSession(request: FastifyRequest): boolean {
-  return parseSessionCookie(request.headers.cookie) !== null;
-}
