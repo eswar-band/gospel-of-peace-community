@@ -63,11 +63,16 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     catch { return reply.code(503).send({ error: "MFA Unavailable", message: "The stored MFA secret could not be opened." }); }
     if (!verifyTotp(secret, body.data.code)) return reply.code(400).send({ error: "Invalid Code", message: "The authenticator code is invalid or expired." });
     const recoveryCodes = createRecoveryCodes();
-    await options.database.query("UPDATE public.user_mfa SET enabled_at = now(), updated_at = now() WHERE user_id = $1 AND enabled_at IS NULL", [admin.userId]);
     await options.database.query(
-      `INSERT INTO public.user_mfa_recovery_codes (id, user_id, code_hash)
-       SELECT value.id, $1, value.code_hash FROM unnest($2::uuid[], $3::bytea[]) AS value(id, code_hash)`,
+      `WITH enabled AS (
+         UPDATE public.user_mfa SET enabled_at = now(), updated_at = now()
+          WHERE user_id = $1 AND enabled_at IS NULL RETURNING user_id
+       )
+       INSERT INTO public.user_mfa_recovery_codes (id, user_id, code_hash)
+       SELECT value.id, enabled.user_id, value.code_hash
+         FROM enabled CROSS JOIN unnest($2::uuid[], $3::bytea[]) AS value(id, code_hash)`,
       [admin.userId, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
+    await writePlatformAuditEvent(options.database, admin.userId, "super_admin.mfa.enabled", "success", { recoveryCodesIssued: recoveryCodes.length });
     return reply.send({
       enabled: true,
       recoveryCodes,
