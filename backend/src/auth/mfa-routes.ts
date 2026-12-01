@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { AuthDatabase } from "./auth-service.js";
+import type { AuthDatabase, EmailDelivery } from "./auth-service.js";
 import { createId } from "./auth-service.js";
 import { writePlatformAuditEvent } from "./audit.js";
 import { parseSessionCookie, hashOpaqueToken } from "./auth-service.js";
@@ -11,6 +11,7 @@ const codeSchema = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
 export interface MfaRouteOptions {
   database?: AuthDatabase;
   encryptionKey?: string;
+  emailDelivery?: EmailDelivery;
 }
 
 async function requireSuperAdmin(database: AuthDatabase, cookie: string | undefined): Promise<{ userId: string; email: string } | null> {
@@ -162,6 +163,18 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     );
     const reset = result.rows[0];
     if (!reset) return reply.code(404).send({ error: "MFA Reset Unavailable", message: "The account is not eligible for this reset." });
+    const resetAt = new Date().toISOString();
+    if (options.emailDelivery?.sendMfaResetAlert) {
+      try {
+        const target = await options.database.query<{ email: string }>(
+          "SELECT email FROM public.users WHERE id = $1 AND status = 'active' LIMIT 1", [reset.resource_id]
+        );
+        const email = target.rows[0]?.email;
+        if (email) await options.emailDelivery.sendMfaResetAlert({ email, resetAt });
+      } catch (error) {
+        request.log.error({ err: error }, "Super Admin MFA reset notification failed");
+      }
+    }
     return reply.send({
       reset: true,
       userId: reset.resource_id,
