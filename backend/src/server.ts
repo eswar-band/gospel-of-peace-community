@@ -14,6 +14,7 @@ async function main(): Promise<void> {
     database,
     tenantDatabase: database,
     authDatabase: database,
+    authorizationDatabase: database,
     emailDelivery
   });
 
