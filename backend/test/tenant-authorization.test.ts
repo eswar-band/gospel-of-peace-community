@@ -30,7 +30,7 @@ describe("tenant authorization", () => {
     const app = await buildApp({
       config,
       tenantDatabase: { query: vi.fn().mockResolvedValue({ rows: [{ tenant_id: tenant.tenantId, slug: tenant.slug, hostname: tenant.hostname }] }) },
-      authorizationDatabase: auth.database
+      authorizationDatabase: auth.database as never
     });
     const response = await app.inject({ method: "GET", url: "/tenant/context", headers: { host: tenant.hostname, cookie } });
     expect(response.statusCode).toBe(200);
@@ -49,7 +49,7 @@ describe("tenant authorization", () => {
     const app = await buildApp({
       config,
       tenantDatabase: { query: vi.fn().mockResolvedValue({ rows: [{ tenant_id: tenant.tenantId, slug: tenant.slug, hostname: tenant.hostname }] }) },
-      authorizationDatabase: auth.database
+      authorizationDatabase: auth.database as never
     });
     const response = await app.inject({ method: "GET", url: "/tenant/context", headers: { host: tenant.hostname, cookie } });
     expect(response.statusCode).toBe(403);
@@ -59,7 +59,7 @@ describe("tenant authorization", () => {
 
   it("rejects requests without a valid tenant or session", async () => {
     const auth = authorizationDatabase("member");
-    const app = await buildApp({ config, authorizationDatabase: auth.database });
+    const app = await buildApp({ config, authorizationDatabase: auth.database as never });
     const response = await app.inject({ method: "GET", url: "/tenant/context", headers: { host: "unknown.example.org" } });
     expect(response.statusCode).toBe(404);
     expect(auth.database.connect).not.toHaveBeenCalled();
@@ -71,7 +71,7 @@ describe("tenant authorization", () => {
     const app = await buildApp({
       config,
       tenantDatabase: { query: vi.fn().mockResolvedValue({ rows: [{ tenant_id: tenant.tenantId, slug: tenant.slug, hostname: tenant.hostname }] }) },
-      authorizationDatabase: auth.database
+      authorizationDatabase: auth.database as never
     });
     const response = await app.inject({ method: "GET", url: "/tenant/context", headers: { host: tenant.hostname, cookie } });
     expect(response.statusCode).toBe(200);
