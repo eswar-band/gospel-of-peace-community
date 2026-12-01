@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
 import {
   decryptTotpSecret, encryptTotpSecret, generateTotpSecret, hashRecoveryCode,
-  verifyTotp
+  matchingTotpCounter, verifyTotp
 } from "../src/auth/totp.js";
 
 function currentCode(secret: string, now: number): string {
@@ -27,7 +27,10 @@ describe("TOTP MFA primitives", () => {
     const secret = generateTotpSecret();
     const now = 1_800_000_000_000;
     expect(secret).toMatch(/^[A-Z2-7]+$/);
-    expect(verifyTotp(secret, currentCode(secret, now), now)).toBe(true);
+    const code = currentCode(secret, now);
+    expect(verifyTotp(secret, code, now)).toBe(true);
+    expect(matchingTotpCounter(secret, code, now)).toBe(Math.floor(now / 1000 / 30));
+    expect(matchingTotpCounter(secret, "000000", now)).toBeNull();
     expect(verifyTotp(secret, "000000", now)).toBe(false);
   });
 
