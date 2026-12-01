@@ -24,3 +24,22 @@ export async function writeAuditEvent(client: TransactionClient, event: AuditEve
       JSON.stringify(event.metadata ?? {})]
   );
 }
+
+export interface PlatformAuditDatabase {
+  query(sql: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+}
+
+export async function writePlatformAuditEvent(
+  database: PlatformAuditDatabase,
+  actorUserId: string,
+  action: string,
+  outcome: "success" | "denied" | "failure",
+  metadata: Record<string, string | number | boolean | null> = {}
+): Promise<void> {
+  await database.query(
+    `INSERT INTO public.audit_logs
+      (id, tenant_id, actor_user_id, action, resource_type, outcome, metadata)
+     VALUES ($1, NULL, $2, $3, 'platform_security', $4, $5::jsonb)`,
+    [randomUUID(), actorUserId, action, outcome, JSON.stringify(metadata)]
+  );
+}
