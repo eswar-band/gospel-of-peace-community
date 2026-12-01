@@ -23,6 +23,7 @@ describe("encrypted security email outbox", () => {
 
   it("claims a message and marks it sent after successful provider delivery", async () => {
     const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{
         id: "queued-id", message_type: "login_lockout", attempts: 1,
         ciphertext: Buffer.from("encrypted"), nonce: Buffer.alloc(12), tag: Buffer.alloc(16)
@@ -33,7 +34,6 @@ describe("encrypted security email outbox", () => {
       sendVerificationEmail: vi.fn(), sendPasswordResetEmail: vi.fn(),
       sendLoginSecurityAlert: vi.fn().mockResolvedValue(undefined)
     };
-    const encryptingDatabase = { query: vi.fn() } as unknown as AuthDatabase;
     // Build a genuine encrypted row using the public enqueue helper, then
     // substitute its authenticated ciphertext into the worker's claim result.
     const payloadQuery = vi.fn(async (_sql: string, values?: unknown[]) => ({ rows: [{ id: "id" }].map(() => ({ values })) }));
@@ -42,6 +42,7 @@ describe("encrypted security email outbox", () => {
     }, "lockout:test");
     const values = payloadQuery.mock.calls[0]?.[1] as unknown[];
     query.mockReset()
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{
         id: "queued-id", message_type: "login_lockout", attempts: 1,
         ciphertext: values[3], nonce: values[4], tag: values[5]
@@ -52,7 +53,7 @@ describe("encrypted security email outbox", () => {
     expect(delivery.sendLoginSecurityAlert).toHaveBeenCalledWith({
       email: "admin@example.org", lockedUntil: "2026-12-01T12:15:00.000Z"
     });
-    expect(query.mock.calls[1]?.[0]).toContain("status = 'sent'");
+    expect(query.mock.calls[2]?.[0]).toContain("status = 'sent'");
   });
 
   it("schedules bounded retry after a provider failure", async () => {
@@ -62,6 +63,7 @@ describe("encrypted security email outbox", () => {
     }, "mfa-reset:test");
     const values = payloadQuery.mock.calls[0]?.[1] as unknown[];
     const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{
         id: "queued-id", message_type: "mfa_reset", attempts: 2,
         ciphertext: values[3], nonce: values[4], tag: values[5]
@@ -72,8 +74,8 @@ describe("encrypted security email outbox", () => {
       sendMfaResetAlert: vi.fn().mockRejectedValue(new Error("provider unavailable"))
     };
     await processEmailOutboxBatch({ query } as unknown as AuthDatabase, delivery, key, "worker-1");
-    expect(query.mock.calls[1]?.[0]).toContain("attempts >= 8");
-    expect(query.mock.calls[1]?.[0]).toContain("make_interval");
-    expect(query.mock.calls[1]?.[1]?.[2]).toBe("Error");
+    expect(query.mock.calls[2]?.[0]).toContain("attempts >= 8");
+    expect(query.mock.calls[2]?.[0]).toContain("make_interval");
+    expect(query.mock.calls[2]?.[1]?.[2]).toBe("Error");
   });
 });
