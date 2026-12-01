@@ -27,7 +27,7 @@ Initial Node.js + TypeScript backend foundation. It is isolated in `backend/` so
 
 Set `DATABASE_URL`, `DATABASE_SSL`, `AWS_REGION`, `AUTH_EMAIL_FROM`, and `AUTH_PUBLIC_BASE_URL` as appropriate. SES sender/domain verification and production access are separate AWS setup tasks. Use service-role credentials, never committed access keys.
 
-Apply Flyway migrations through `V0004__platform_audit_insert_policy.sql` in order. The API requires a least-privilege login that is a member of `gpc_app_runtime`, not a table owner or BYPASSRLS role.
+Apply Flyway migrations through `V0005__session_mfa_verification_timestamp.sql` in order. The API requires a least-privilege login that is a member of `gpc_app_runtime`, not a table owner or BYPASSRLS role.
 
 ## Security boundaries still outstanding
 
