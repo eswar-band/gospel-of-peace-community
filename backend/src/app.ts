@@ -1,6 +1,9 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import rateLimit from "@fastify/rate-limit";
 import type { AppConfig } from "./config/env.js";
 import { registerHealthRoutes, type DatabaseHealthCheck } from "./routes/health.js";
+import { registerAuthRoutes } from "./auth/routes.js";
+import type { AuthDatabase, EmailDelivery } from "./auth/auth-service.js";
 import {
   resolveTenantForHost,
   type TenantResolutionDatabase
@@ -10,6 +13,8 @@ export interface BuildAppOptions {
   config: AppConfig;
   database?: DatabaseHealthCheck;
   tenantDatabase?: TenantResolutionDatabase;
+  authDatabase?: AuthDatabase;
+  emailDelivery?: EmailDelivery;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -20,6 +25,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
     disableRequestLogging: false
   });
+
+  await app.register(rateLimit, { global: true, max: 100, timeWindow: "1 minute" });
 
   app.decorateRequest("tenant", null);
   app.addHook("onRequest", async request => {
@@ -68,5 +75,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await registerHealthRoutes(app, options.database);
+  await registerAuthRoutes(app, {
+    database: options.authDatabase,
+    emailDelivery: options.emailDelivery,
+    secureCookies: options.config.nodeEnv === "production",
+    publicBaseUrl: options.config.authPublicBaseUrl
+  });
   return app;
 }
