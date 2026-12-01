@@ -23,7 +23,8 @@ export type AuthorizationResult =
 
 export async function resolveTenantAuthorization(
   request: FastifyRequest,
-  database?: TransactionalDatabase
+  database?: TransactionalDatabase,
+  withinTenantTransaction?: (client: TransactionClient, context: TenantAuthorizationContext) => Promise<void>
 ): Promise<AuthorizationResult> {
   const tenant: ResolvedTenant | null = request.tenant;
   if (!tenant) return { status: "tenant_missing" };
@@ -64,11 +65,15 @@ export async function resolveTenantAuthorization(
       }
       role = memberRole;
     }
-    await client.query("COMMIT");
-    return { status: "authorized", context: {
+    const context: TenantAuthorizationContext = {
       userId: user.user_id, email: user.email, tenantId: tenant.tenantId,
       tenantSlug: tenant.slug, role
-    }};
+    };
+    // Tenant-owned SQL must run inside this callback so the transaction-local
+    // RLS context remains active for the entire protected operation.
+    if (withinTenantTransaction) await withinTenantTransaction(client, context);
+    await client.query("COMMIT");
+    return { status: "authorized", context };
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch { /* preserve original failure */ }
     throw error;
