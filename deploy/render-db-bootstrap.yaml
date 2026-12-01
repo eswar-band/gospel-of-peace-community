@@ -1,0 +1,22 @@
+# Temporary, development-only database bootstrap job.
+# References the already-provisioned private PostgreSQL instance by its Render name.
+# The job runs only when manually triggered; its future schedule is a safety fallback.
+services:
+  - type: cron
+    name: gpc-db-bootstrap-once
+    runtime: docker
+    repo: https://github.com/eswar-band/gospel-of-peace-community
+    branch: feature/multi-tenant-architecture
+    region: singapore
+    plan: starter
+    dockerContext: .
+    dockerfilePath: platform/database/runner/Dockerfile
+    schedule: "0 0 1 1 *"
+    autoDeployTrigger: off
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: gpc-platform-dev-db-eaoz
+          property: connectionString
+      - key: MIGRATION_DATABASE_PASSWORD
+        generateValue: true
