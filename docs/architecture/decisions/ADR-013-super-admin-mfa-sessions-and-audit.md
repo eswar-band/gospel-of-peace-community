@@ -15,14 +15,14 @@ Platform-level administration has a higher impact than tenant-scoped activity. A
 4. Give sessions a seven-day absolute lifetime and a 30-minute sliding idle lifetime. Rotate the browser's current session on successful login, and revoke all active sessions after password reset.
 5. Apply a bounded account-level login lockout after five failed password or Super Admin MFA attempts within 15 minutes. Lock sign-in for 15 minutes, reset counters after successful authentication, and send a best-effort security alert email when SES is configured. Keep public failure responses generic. This is supplementary to IP-based rate limiting, not a replacement.
 6. Make audit records append-only for the application runtime role. A database trigger rejects UPDATE/DELETE, and runtime grants exclude UPDATE/DELETE/TRUNCATE. Permit platform audit inserts only when the actor has the `super_admin` platform role.
-7. Provide reusable tenant and platform audit writers. Sensitive route handlers must write audit events without credentials, session tokens, MFA secrets, recovery codes or unnecessary personal data.
+7. Provide reusable tenant and platform audit writers. Sensitive route handlers must write audit events without credentials, session tokens, MFA secrets, recovery codes or unnecessary personal data.\n8. Allow a different, active Super Admin with MFA proof from the previous ten minutes to reset an enrolled Super Admin's MFA. Reject self-reset and non-Super-Admin targets. In one database statement, disable the target factor, invalidate unused recovery codes, revoke all active target sessions, and append a platform audit event. Require the target to authenticate again and enroll a new factor before platform authorization is restored.
 
 ## Consequences
 
 - The API requires `MFA_ENCRYPTION_KEY` in production.
 - First-time MFA enrollment requires a subsequent login with TOTP before platform authorization.
 - Re-enrollment requires a recent MFA-authenticated session; old recovery codes are invalidated when re-enrollment starts.
-- MFA reset/recovery administration, alert delivery retries and broader alert coverage, key rotation, complete event coverage, and end-to-end browser flows remain explicit follow-up work.
+- The administrative MFA reset endpoint is a controlled recovery path, not a break-glass process. A separately governed emergency recovery procedure, alert delivery retries and broader alert coverage, key rotation, complete event coverage, and end-to-end browser flows remain explicit follow-up work.
 - These controls are a foundation and do not constitute a security or regulatory compliance certification.
 
 ## Implementation
