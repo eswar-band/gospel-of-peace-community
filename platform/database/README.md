@@ -16,7 +16,7 @@ Use **Flyway Community Edition** as the SQL-first migration runner. It provides 
 
 As a database administrator, execute bootstrap/001_create_runtime_role.sql once in each environment before applying migrations. Then grant the environment-specific application login membership in gpc_app_runtime using the platform's secret-management process. Do not commit login passwords or connection strings.
 
-The runtime group is NOLOGIN, is not a table owner, and has no superuser, role-creation, database-creation or RLS-bypass capability. The migration credential owns schema objects and is kept separate from the web service. The first migration deliberately withholds direct runtime access to global users, platform role assignments and session rows until a narrowly scoped authentication/session access path is implemented and reviewed.
+The runtime group is NOLOGIN, is not a table owner, and has no superuser, role-creation, database-creation or RLS-bypass capability. The migration credential owns schema objects and is kept separate from the web service. The authentication migrations grant narrowly scoped runtime access to global identity, session, MFA and action-token records. The runtime role cannot modify platform role assignments or update/delete/truncate audit logs.
 
 ## Apply migrations
 
@@ -53,7 +53,7 @@ The custom setting is a defense-in-depth boundary, not a defense against arbitra
 
 ## Scope and known follow-ups
 
-This first migration creates global users, tenants, tenant-domain routing, platform role assignments, tenant memberships, user sessions and audit logs. Authentication token/MFA tables, invitations, tenant branding, registration settings, content modules and their policies are not included yet. Add each domain only after its data classification, retention, constraints and access model are reviewed.
+Migrations V0001-V0004 create global users, tenants, tenant-domain routing, platform role assignments, tenant memberships, sessions, email action tokens, Super Admin TOTP MFA/recovery-code storage, and audit policies. V0003 adds 30-minute idle expiry and an immutable audit trigger. V0004 permits platform audit inserts only when the actor is a registered Super Admin. Invitations, tenant branding, registration settings, content modules and their policies are not included yet. Add each domain only after its data classification, retention, constraints and access model are reviewed.
 
 The domain table intentionally exposes only verified active hostnames to the tenant resolver before tenant context exists. Its write policy is tenant-context scoped; platform-level domain administration must use an explicitly authorized service path. Platform audit rows with a null tenant are not visible through the tenant-scoped runtime policy and require a separately authorized platform audit access path.
 
