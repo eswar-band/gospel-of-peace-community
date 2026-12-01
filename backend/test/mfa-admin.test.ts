@@ -16,7 +16,7 @@ const targetId = "20000000-0000-4000-8000-000000000002";
 
 describe("Super Admin MFA reset administration", () => {
   it("requires a recent MFA-authenticated Super Admin and atomically resets another Super Admin", async () => {
-    const query = vi.fn(async (sql: string) => {
+    const query = vi.fn(async (sql: string, values?: unknown[]) => {
       if (sql.includes("WITH actor AS MATERIALIZED")) {
         return { rows: [{
           resource_id: targetId,
