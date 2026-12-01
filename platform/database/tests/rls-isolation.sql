@@ -7,6 +7,8 @@ INSERT INTO public.tenants (id, name, slug, status) VALUES
 INSERT INTO public.users (id, email, email_normalized, status) VALUES
  ('10000000-0000-4000-8000-000000000011', 'a@example.test', 'a@example.test', 'active'),
  ('20000000-0000-4000-8000-000000000022', 'b@example.test', 'b@example.test', 'active');
+INSERT INTO public.platform_user_roles (user_id, role_key) VALUES
+ ('10000000-0000-4000-8000-000000000011', 'super_admin');
 INSERT INTO public.tenant_domains
  (id, tenant_id, hostname, domain_type, verification_status, lifecycle_status, is_primary, verified_at) VALUES
  ('10000000-0000-4000-8000-000000000012', '10000000-0000-4000-8000-000000000001', 'a.example.test', 'custom_domain', 'verified', 'active', true, now()),
@@ -33,13 +35,21 @@ BEGIN
      OR NOT has_table_privilege(current_user, 'public.platform_user_roles', 'SELECT') THEN
     RAISE EXCEPTION 'Runtime role is missing the scoped authentication read grants';
   END IF;
+  IF has_table_privilege(current_user, 'public.audit_logs', 'UPDATE')
+     OR has_table_privilege(current_user, 'public.audit_logs', 'DELETE')
+     OR has_table_privilege(current_user, 'public.audit_logs', 'TRUNCATE') THEN
+    RAISE EXCEPTION 'Runtime role must not mutate or truncate audit logs';
+  END IF;
   IF has_table_privilege(current_user, 'public.platform_user_roles', 'INSERT')
      OR has_table_privilege(current_user, 'public.platform_user_roles', 'UPDATE')
      OR has_table_privilege(current_user, 'public.platform_user_roles', 'DELETE') THEN
     RAISE EXCEPTION 'Runtime role must not manage platform-level role assignments';
   END IF;
 END
-$$;
+$;
+INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, action, resource_type, outcome)
+VALUES ('30000000-0000-4000-8000-000000000034', NULL,
+        '10000000-0000-4000-8000-000000000011', 'test.platform_audit', 'platform_security', 'success');
 SELECT set_config('app.tenant_id', '', true);
 DO $$
 DECLARE n integer;
