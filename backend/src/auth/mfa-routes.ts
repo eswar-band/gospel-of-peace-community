@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AuthDatabase } from "./auth-service.js";
+import { createId } from "./auth-service.js";
 import { writePlatformAuditEvent } from "./audit.js";
 import { parseSessionCookie, hashOpaqueToken } from "./auth-service.js";
 import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, hashRecoveryCode, newRecoveryCodeId, generateTotpSecret, matchingTotpCounter, totpProvisioningUri } from "./totp.js";
@@ -88,6 +89,85 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
       enabled: true,
       recoveryCodes,
       warning: "Save these recovery codes securely. They are displayed once and cannot be retrieved again."
+    });
+  });
+
+  app.post("/auth/platform/super-admins/:userId/mfa/reset", { config: { rateLimit: { max: 3, timeWindow: "1 minute" } } }, async (request, reply) => {
+    if (!options.database) return reply.code(503).send({ error: "MFA Unavailable", message: "MFA administration is not configured." });
+    const params = z.object({ userId: z.string().uuid() }).safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid Request", message: "Provide a valid Super Admin user ID." });
+    const actorToken = parseSessionCookie(request.headers.cookie);
+    if (!actorToken) return reply.code(404).send({ error: "MFA Reset Unavailable", message: "The account is not eligible for this reset." });
+
+    // A single statement verifies recent MFA for the actor, locks an eligible
+    // different Super Admin, resets the target factor, consumes recovery codes,
+    // revokes all target sessions, and writes the audit event atomically.
+    const result = await options.database.query<{ resource_id: string; sessions_revoked: string; recovery_codes_invalidated: string }>(
+      `WITH actor AS MATERIALIZED (
+         SELECT u.id AS user_id
+           FROM public.user_sessions s
+           JOIN public.users u ON u.id = s.user_id
+           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
+           JOIN public.user_mfa actor_mfa ON actor_mfa.user_id = u.id AND actor_mfa.enabled_at IS NOT NULL
+          WHERE s.token_hash = $1 AND s.revoked_at IS NULL
+            AND s.expires_at > now() AND s.idle_expires_at > now()
+            AND s.mfa_verified_at > now() - interval '10 minutes'
+            AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+          LIMIT 1
+       ),
+       target AS MATERIALIZED (
+         SELECT u.id
+           FROM public.users u
+           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
+           JOIN public.user_mfa target_mfa ON target_mfa.user_id = u.id AND target_mfa.enabled_at IS NOT NULL
+          WHERE u.id = $2 AND u.id <> (SELECT user_id FROM actor)
+            AND u.status = 'active'
+          FOR UPDATE OF u
+       ),
+       reset_factor AS (
+         UPDATE public.user_mfa m
+            SET enabled_at = NULL, last_totp_counter = NULL, updated_at = now()
+           FROM target t WHERE m.user_id = t.id
+         RETURNING m.user_id
+       ),
+       invalidate_codes AS (
+         UPDATE public.user_mfa_recovery_codes c
+            SET used_at = now()
+           FROM target t WHERE c.user_id = t.id AND c.used_at IS NULL
+         RETURNING c.id
+       ),
+       revoke_sessions AS (
+         UPDATE public.user_sessions s
+            SET revoked_at = now()
+           FROM target t WHERE s.user_id = t.id AND s.revoked_at IS NULL
+         RETURNING s.id
+       ),
+       audit_event AS (
+         INSERT INTO public.audit_logs
+           (id, tenant_id, actor_user_id, action, resource_type, resource_id, outcome, metadata)
+         SELECT $3, NULL, actor.user_id, 'super_admin.mfa.reset_by_admin',
+                'platform_security', target.id::text, 'success',
+                jsonb_build_object(
+                  'sessionsRevoked', (SELECT count(*) FROM revoke_sessions),
+                  'recoveryCodesInvalidated', (SELECT count(*) FROM invalidate_codes)
+                )
+           FROM actor CROSS JOIN target
+          WHERE (SELECT count(*) FROM reset_factor) = 1
+         RETURNING resource_id,
+                   (metadata->>'sessionsRevoked') AS sessions_revoked,
+                   (metadata->>'recoveryCodesInvalidated') AS recovery_codes_invalidated
+       )
+       SELECT resource_id, sessions_revoked, recovery_codes_invalidated FROM audit_event`,
+      [hashOpaqueToken(actorToken), params.data.userId, createId()]
+    );
+    const reset = result.rows[0];
+    if (!reset) return reply.code(404).send({ error: "MFA Reset Unavailable", message: "The account is not eligible for this reset." });
+    return reply.send({
+      reset: true,
+      userId: reset.resource_id,
+      sessionsRevoked: Number(reset.sessions_revoked),
+      recoveryCodesInvalidated: Number(reset.recovery_codes_invalidated),
+      message: "MFA was reset. The account must sign in again and enroll a new authenticator before platform access is restored."
     });
   });
 
