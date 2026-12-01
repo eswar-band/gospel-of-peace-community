@@ -11,7 +11,7 @@ const registerSchema = z.object({ email: z.string().email().max(320), password: 
 const emailSchema = z.object({ email: z.string().email().max(320) }).strict();
 const tokenSchema = z.object({ token: z.string().min(40).max(64) }).strict();
 const resetSchema = z.object({ token: z.string().min(40).max(64), password: z.string().min(12).max(128) }).strict();
-const loginSchema = z.object({ email: z.string().email().max(320), password: z.string().min(1).max(128) }).strict();
+const loginSchema = z.object({ email: z.string().email().max(320), password: z.string().min(1).max(128), totpCode: z.string().regex(/^\\d{6}$/).optional(), recoveryCode: z.string().min(8).max(32).optional() }).strict().refine(value => !(value.totpCode && value.recoveryCode));
 
 export interface AuthRouteOptions {
   database?: AuthDatabase;
@@ -121,7 +121,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       [createId(), user.id, hashOpaqueToken(token), SESSION_TTL_SECONDS]);
     await options.database.query("UPDATE public.users SET last_login_at = now(), updated_at = now() WHERE id = $1", [user.id]);
     reply.header("set-cookie", sessionCookie(token, options.secureCookies));
-    return reply.send({ message: "Signed in successfully." });
+    return reply.send({ message: "Signed in successfully.", ...(user.is_super_admin && !user.mfa_enabled_at ? { mfaSetupRequired: true } : {}) });
   });
 
   app.post("/auth/logout", async (request, reply) => {
