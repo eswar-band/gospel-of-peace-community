@@ -34,6 +34,11 @@ BEGIN
      OR NOT has_table_privilege(current_user, 'public.user_auth_security', 'UPDATE') THEN
     RAISE EXCEPTION 'Runtime role is missing account login-security grants';
   END IF;
+  IF NOT has_table_privilege(current_user, 'public.user_auth_security', 'SELECT')
+     OR NOT has_table_privilege(current_user, 'public.user_auth_security', 'INSERT')
+     OR NOT has_table_privilege(current_user, 'public.user_auth_security', 'UPDATE') THEN
+    RAISE EXCEPTION 'Runtime role is missing account login-security grants';
+  END IF;
   IF NOT has_table_privilege(current_user, 'public.users', 'SELECT')
      OR NOT has_table_privilege(current_user, 'public.user_sessions', 'SELECT')
      OR NOT has_table_privilege(current_user, 'public.auth_action_tokens', 'SELECT')
