@@ -43,6 +43,13 @@ async function createActionToken(database: AuthDatabase, userId: string,
 }
 
 export async function registerAuthRoutes(app: FastifyInstance, options: AuthRouteOptions): Promise<void> {
+  // Reject cross-origin browser POSTs before any cookie/session-sensitive auth action.
+  app.addHook("preHandler", async (request, reply) => {
+    if (request.method === "POST" && request.url.startsWith("/auth/") &&
+        !trustedOrigin(request.headers.origin, options.publicBaseUrl)) {
+      return reply.code(403).send({ error: "Forbidden", message: "A trusted browser origin is required." });
+    }
+  });
   app.post("/auth/register", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const body = parseBody(registerSchema, request.body);
     if (!body) return reply.code(400).send({ error: "Invalid Request", message: "Provide a valid email and a password of at least 12 characters." });
