@@ -37,8 +37,8 @@ export async function resolveTenantAuthorization(
     await client.query("BEGIN");
     // SET LOCAL semantics: the tenant ID is parameterized and cleared at transaction end.
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.tenantId]);
-    const session = await client.query<{ user_id: string; email: string }>(
-      `SELECT u.id AS user_id, u.email
+    const session = await client.query<{ user_id: string; email: string; mfa_verified_at: Date | null }>(
+      `SELECT u.id AS user_id, u.email, s.mfa_verified_at
          FROM public.user_sessions s JOIN public.users u ON u.id = s.user_id
         WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND s.idle_expires_at > now()
           AND u.status = 'active' AND u.email_verified_at IS NOT NULL
@@ -55,7 +55,7 @@ export async function resolveTenantAuthorization(
     if (platformRole.rows[0]) {
       const mfa = await client.query<{ enabled_at: Date | null }>(
         "SELECT enabled_at FROM public.user_mfa WHERE user_id = $1 LIMIT 1", [user.user_id]);
-      if (!mfa.rows[0]?.enabled_at) {
+      if (!mfa.rows[0]?.enabled_at || !user.mfa_verified_at) {
         await client.query("ROLLBACK");
         return { status: "forbidden" };
       }
