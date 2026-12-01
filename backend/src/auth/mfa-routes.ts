@@ -1,0 +1,87 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { AuthDatabase } from "./auth-service.js";
+import { parseSessionCookie, hashOpaqueToken, createId } from "./auth-service.js";
+import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, hashRecoveryCode, newRecoveryCodeId, generateTotpSecret, totpProvisioningUri, verifyTotp } from "./totp.js";
+
+const codeSchema = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
+
+export interface MfaRouteOptions {
+  database?: AuthDatabase;
+  encryptionKey?: string;
+}
+
+async function requireSuperAdmin(database: AuthDatabase, cookie: string | undefined): Promise<{ userId: string; email: string } | null> {
+  const token = parseSessionCookie(cookie);
+  if (!token) return null;
+  const result = await database.query<{ user_id: string; email: string }>(
+    `SELECT u.id AS user_id, u.email
+       FROM public.user_sessions s JOIN public.users u ON u.id = s.user_id
+      JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
+      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+        AND s.idle_expires_at > now() AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+      LIMIT 1`, [hashOpaqueToken(token)]);
+  const user = result.rows[0];
+  return user ? { userId: user.user_id, email: user.email } : null;
+}
+
+export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteOptions): Promise<void> {
+  app.post("/auth/mfa/totp/enroll", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
+    if (!options.database || !options.encryptionKey) return reply.code(503).send({ error: "MFA Unavailable", message: "MFA encryption is not configured." });
+    const admin = await requireSuperAdmin(options.database, request.headers.cookie);
+    if (!admin) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
+    const secret = generateTotpSecret();
+    const encrypted = encryptTotpSecret(secret, options.encryptionKey);
+    await options.database.query(
+      `INSERT INTO public.user_mfa (user_id, secret_ciphertext, secret_nonce, secret_tag, enabled_at)
+       VALUES ($1,$2,$3,$4,NULL)
+       ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext,
+         secret_nonce = EXCLUDED.secret_nonce, secret_tag = EXCLUDED.secret_tag,
+         enabled_at = NULL, updated_at = now()`,
+      [admin.userId, encrypted.ciphertext, encrypted.nonce, encrypted.tag]);
+    return reply.send({
+      secret,
+      provisioningUri: totpProvisioningUri(secret, admin.email),
+      message: "Add this account to an authenticator app, then confirm with the current six-digit code. This secret is shown only during enrollment."
+    });
+  });
+
+  app.post("/auth/mfa/totp/confirm", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const body = codeSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "Invalid Request", message: "Enter a valid six-digit authenticator code." });
+    if (!options.database || !options.encryptionKey) return reply.code(503).send({ error: "MFA Unavailable", message: "MFA encryption is not configured." });
+    const admin = await requireSuperAdmin(options.database, request.headers.cookie);
+    if (!admin) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
+    const stored = await options.database.query<{ secret_ciphertext: Buffer; secret_nonce: Buffer; secret_tag: Buffer; enabled_at: Date | null }>(
+      "SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa WHERE user_id = $1 LIMIT 1", [admin.userId]);
+    const row = stored.rows[0];
+    if (!row || row.enabled_at) return reply.code(409).send({ error: "MFA Enrollment Conflict", message: "Start a new enrollment before confirming." });
+    let secret: string;
+    try { secret = decryptTotpSecret(row.secret_ciphertext, row.secret_nonce, row.secret_tag, options.encryptionKey); }
+    catch { return reply.code(503).send({ error: "MFA Unavailable", message: "The stored MFA secret could not be opened." }); }
+    if (!verifyTotp(secret, body.data.code)) return reply.code(400).send({ error: "Invalid Code", message: "The authenticator code is invalid or expired." });
+    const recoveryCodes = createRecoveryCodes();
+    await options.database.query("UPDATE public.user_mfa SET enabled_at = now(), updated_at = now() WHERE user_id = $1 AND enabled_at IS NULL", [admin.userId]);
+    await options.database.query(
+      `INSERT INTO public.user_mfa_recovery_codes (id, user_id, code_hash)
+       SELECT value.id, $1, value.code_hash FROM unnest($2::uuid[], $3::bytea[]) AS value(id, code_hash)`,
+      [admin.userId, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
+    return reply.send({
+      enabled: true,
+      recoveryCodes,
+      warning: "Save these recovery codes securely. They are displayed once and cannot be retrieved again."
+    });
+  });
+
+  app.get("/auth/mfa/status", async (request, reply) => {
+    if (!options.database) return reply.code(503).send({ error: "MFA Unavailable", message: "MFA is not configured." });
+    const admin = await requireSuperAdmin(options.database, request.headers.cookie);
+    if (!admin) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
+    const result = await options.database.query<{ enabled_at: Date | null; remaining: string }>(
+      `SELECT m.enabled_at,
+         (SELECT count(*)::text FROM public.user_mfa_recovery_codes c WHERE c.user_id = m.user_id AND c.used_at IS NULL) AS remaining
+       FROM public.user_mfa m WHERE m.user_id = $1 LIMIT 1`, [admin.userId]);
+    const row = result.rows[0];
+    return reply.send({ enabled: Boolean(row?.enabled_at), remainingRecoveryCodes: Number(row?.remaining ?? 0) });
+  });
+}
