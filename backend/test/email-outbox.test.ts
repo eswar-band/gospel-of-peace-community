@@ -6,7 +6,7 @@ const key = Buffer.alloc(32, 11).toString("base64");
 
 describe("encrypted security email outbox", () => {
   it("stores an encrypted, deduplicated security message rather than plaintext", async () => {
-    const query = vi.fn(async () => ({ rows: [{ id: "queued-id" }] }));
+    const query = vi.fn(async (_sql: string, _values?: unknown[]) => ({ rows: [{ id: "queued-id" }] }));
     const database = { query } as unknown as AuthDatabase;
     const inserted = await enqueueSecurityEmail(database, key, {
       type: "mfa_reset", email: "admin@example.org", resetAt: "2026-12-01T12:00:00.000Z"
