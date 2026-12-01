@@ -62,7 +62,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     publicBaseUrl: options.config.authPublicBaseUrl,
     mfaEncryptionKey: options.config.mfaEncryptionKey
   });
-  await registerMfaRoutes(app, { database: options.authDatabase, encryptionKey: options.config.mfaEncryptionKey });
+  await registerMfaRoutes(app, { database: options.authDatabase, encryptionKey: options.config.mfaEncryptionKey, emailDelivery: options.emailDelivery });
   await registerTenantAuthorizationRoutes(app, options.authorizationDatabase);
   return app;
 }
