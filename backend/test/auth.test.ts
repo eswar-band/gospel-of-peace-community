@@ -1,0 +1,110 @@
+import { describe, expect, it, vi } from "vitest";
+import { buildApp } from "../src/app.js";
+import type { AppConfig } from "../src/config/env.js";
+import { hashPassword, hashOpaqueToken, parseSessionCookie } from "../src/auth/auth-service.js";
+
+const config: AppConfig = {
+  nodeEnv: "test",
+  host: "127.0.0.1",
+  port: 3001,
+  logLevel: "silent",
+  databaseSsl: false,
+  authPublicBaseUrl: "https://church.example.org"
+};
+
+describe("authentication primitives", () => {
+  it("hashes passwords with Argon2id and verifies the correct password", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    await expect(import("../src/auth/auth-service.js").then(m => m.verifyPassword(passwordHash, "a-long-test-password-123"))).resolves.toBe(true);
+    await expect(import("../src/auth/auth-service.js").then(m => m.verifyPassword(passwordHash, "wrong-password"))).resolves.toBe(false);
+    expect(passwordHash).not.toContain("a-long-test-password-123");
+  });
+
+  it("hashes opaque tokens before persistence", () => {
+    expect(hashOpaqueToken("example-token")).toHaveLength(32);
+    expect(hashOpaqueToken("example-token").equals(hashOpaqueToken("different-token"))).toBe(false);
+  });
+
+  it("parses only a well-formed session cookie", () => {
+    const token = "A".repeat(43);
+    expect(parseSessionCookie(`other=value; gpc_session=${token}`)).toBe(token);
+    expect(parseSessionCookie("gpc_session=bad token")).toBeNull();
+    expect(parseSessionCookie(undefined)).toBeNull();
+  });
+});
+
+describe("authentication routes", () => {
+  it("validates registration input and does not create an account for weak passwords", async () => {
+    const query = vi.fn();
+    const app = await buildApp({ config, authDatabase: { query } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "person@example.org", password: "short" }
+    });
+    expect(response.statusCode).toBe(400);
+    expect(query).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("returns a safe unavailable response until database and email delivery are configured", async () => {
+    const app = await buildApp({ config });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "person@example.org", password: "a-long-test-password-123" }
+    });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({
+      error: "Authentication Unavailable",
+      message: "Authentication is not configured."
+    });
+    await app.close();
+  });
+
+  it("creates a pending account and sends a verification link without returning the token", async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("SELECT id FROM public.users")) return { rows: [] };
+      return { rows: [{ id: "user-1" }] };
+    });
+    const sendVerificationEmail = vi.fn().mockResolvedValue(undefined);
+    const sendPasswordResetEmail = vi.fn().mockResolvedValue(undefined);
+    const app = await buildApp({
+      config,
+      authDatabase: { query },
+      emailDelivery: { sendVerificationEmail, sendPasswordResetEmail }
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "Person@Example.org", password: "a-long-test-password-123" }
+    });
+    expect(response.statusCode).toBe(202);
+    expect(response.body).not.toContain("token");
+    expect(sendVerificationEmail).toHaveBeenCalledOnce();
+    expect(sendVerificationEmail.mock.calls[0]?.[0].email).toBe("person@example.org");
+    expect(sendVerificationEmail.mock.calls[0]?.[0].verificationUrl).toContain("/verify-email?token=");
+    await app.close();
+  });
+
+  it("sets an HttpOnly session cookie after a verified account signs in", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users WHERE email_normalized")) {
+        return { rows: [{ id: "user-1", password_hash: passwordHash, status: "active", email_verified_at: new Date() }] };
+      }
+      return { rows: [] };
+    });
+    const app = await buildApp({ config, authDatabase: { query } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "person@example.org", password: "a-long-test-password-123" }
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["set-cookie"]).toContain("gpc_session=");
+    expect(response.headers["set-cookie"]).toContain("HttpOnly");
+    expect(response.headers["set-cookie"]).toContain("SameSite=Lax");
+    await app.close();
+  });
+});
