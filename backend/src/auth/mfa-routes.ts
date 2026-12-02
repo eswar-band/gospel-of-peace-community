@@ -110,11 +110,30 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     // Prepare the encrypted notice before the atomic reset statement so the
     // reset, audit event and durable notification enqueue commit together.
     const targetEmailResult = await options.database.query<{ email: string }>(
-      `SELECT u.email FROM public.users u
-        JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
-        JOIN public.user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL
-       WHERE u.id = $1 AND u.status = 'active' LIMIT 1`,
-      [params.data.userId]
+      `WITH actor AS MATERIALIZED (
+         SELECT u.id AS user_id
+           FROM public.user_sessions s
+           JOIN public.users u ON u.id = s.user_id
+           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
+           JOIN public.user_mfa actor_mfa ON actor_mfa.user_id = u.id AND actor_mfa.enabled_at IS NOT NULL
+          WHERE s.token_hash = $1 AND s.revoked_at IS NULL
+            AND s.expires_at > now() AND s.idle_expires_at > now()
+            AND s.mfa_verified_at > now() - interval '10 minutes'
+            AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+          LIMIT 1
+       ),
+       target AS MATERIALIZED (
+         SELECT u.id, u.email
+           FROM public.users u
+           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
+           JOIN public.user_mfa target_mfa ON target_mfa.user_id = u.id AND target_mfa.enabled_at IS NOT NULL
+          WHERE u.id = $2 AND u.status = 'active'
+       )
+       SELECT target.email
+         FROM actor CROSS JOIN target
+        WHERE target.id <> actor.user_id
+        LIMIT 1`,
+      [hashOpaqueToken(actorToken), params.data.userId]
     );
     const targetEmail = targetEmailResult.rows[0]?.email;
     const resetAt = new Date().toISOString();
