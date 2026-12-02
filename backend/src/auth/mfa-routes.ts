@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { AuthDatabase } from "./auth-service.js";
+import { withAuthTransaction, type AuthDatabase } from "./auth-service.js";
 import { encryptSecurityEmailPayload } from "./email-outbox.js";
 import { createId } from "./auth-service.js";
 import { writePlatformAuditEvent } from "./audit.js";
@@ -38,18 +38,20 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     if (!admin) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
     const secret = generateTotpSecret();
     const encrypted = encryptTotpSecret(secret, options.encryptionKey);
-    await options.database.query(
-      `WITH invalidated_codes AS (
-         UPDATE public.user_mfa_recovery_codes SET used_at = now()
-          WHERE user_id = $1 AND used_at IS NULL
-       )
-       INSERT INTO public.user_mfa (user_id, secret_ciphertext, secret_nonce, secret_tag, enabled_at)
-       VALUES ($1,$2,$3,$4,NULL)
-       ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext,
-         secret_nonce = EXCLUDED.secret_nonce, secret_tag = EXCLUDED.secret_tag,
-         enabled_at = NULL, last_totp_counter = NULL, updated_at = now()`,
-      [admin.userId, encrypted.ciphertext, encrypted.nonce, encrypted.tag]);
-    await writePlatformAuditEvent(options.database, admin.userId, "super_admin.mfa.enrollment_started", "success");
+    await withAuthTransaction(options.database, async client => {
+      await client.query(
+        `WITH invalidated_codes AS (
+           UPDATE public.user_mfa_recovery_codes SET used_at = now()
+            WHERE user_id = $1 AND used_at IS NULL
+         )
+         INSERT INTO public.user_mfa (user_id, secret_ciphertext, secret_nonce, secret_tag, enabled_at)
+         VALUES ($1,$2,$3,$4,NULL)
+         ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext,
+           secret_nonce = EXCLUDED.secret_nonce, secret_tag = EXCLUDED.secret_tag,
+           enabled_at = NULL, last_totp_counter = NULL, updated_at = now()`,
+        [admin.userId, encrypted.ciphertext, encrypted.nonce, encrypted.tag]);
+      await writePlatformAuditEvent(client, admin.userId, "super_admin.mfa.enrollment_started", "success");
+    });
     return reply.send({
       secret,
       provisioningUri: totpProvisioningUri(secret, admin.email),
@@ -73,20 +75,24 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     const matchedCounter = matchingTotpCounter(secret, body.data.code);
     if (matchedCounter === null) return reply.code(400).send({ error: "Invalid Code", message: "The authenticator code is invalid or expired." });
     const recoveryCodes = createRecoveryCodes();
-    const activation = await options.database.query<{ id: string }>(
-      `WITH enabled AS (
-         UPDATE public.user_mfa SET enabled_at = now(), last_totp_counter = $2, updated_at = now()
-          WHERE user_id = $1 AND enabled_at IS NULL RETURNING user_id
-       )
-       INSERT INTO public.user_mfa_recovery_codes (id, user_id, code_hash)
-       SELECT value.id, enabled.user_id, value.code_hash
-         FROM enabled CROSS JOIN unnest($3::uuid[], $4::bytea[]) AS value(id, code_hash)
-       RETURNING id`,
-      [admin.userId, matchedCounter, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
-    if (activation.rows.length !== recoveryCodes.length) {
+    const activation = await withAuthTransaction(options.database, async client => {
+      const result = await client.query<{ id: string }>(
+        `WITH enabled AS (
+           UPDATE public.user_mfa SET enabled_at = now(), last_totp_counter = $2, updated_at = now()
+            WHERE user_id = $1 AND enabled_at IS NULL RETURNING user_id
+         )
+         INSERT INTO public.user_mfa_recovery_codes (id, user_id, code_hash)
+         SELECT value.id, enabled.user_id, value.code_hash
+           FROM enabled CROSS JOIN unnest($3::uuid[], $4::bytea[]) AS value(id, code_hash)
+         RETURNING id`,
+        [admin.userId, matchedCounter, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
+      if (result.rows.length !== recoveryCodes.length) return false;
+      await writePlatformAuditEvent(client, admin.userId, "super_admin.mfa.enabled", "success", { recoveryCodesIssued: recoveryCodes.length });
+      return true;
+    });
+    if (!activation) {
       return reply.code(409).send({ error: "MFA Enrollment Conflict", message: "MFA enrollment changed before confirmation completed." });
     }
-    await writePlatformAuditEvent(options.database, admin.userId, "super_admin.mfa.enabled", "success", { recoveryCodesIssued: recoveryCodes.length });
     return reply.send({
       enabled: true,
       recoveryCodes,
