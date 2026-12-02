@@ -187,29 +187,27 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       }
       let validMfa = false;
       if (body.totpCode) {
+        let counter: number | null = null;
         try {
           const secret = decryptTotpSecret(user.secret_ciphertext, user.secret_nonce, user.secret_tag, options.mfaEncryptionKey);
-          const counter = matchingTotpCounter(secret, body.totpCode);
-          if (counter !== null) {
-            // Keep replay prevention and its audit record in one transaction:
-            // an audit failure rolls back consumption of this authenticator step.
-            validMfa = await withAuthTransaction(options.database, async client => {
-              const accepted = await client.query<{ user_id: string }>(
-                `UPDATE public.user_mfa SET last_totp_counter = $2, updated_at = now()
-                  WHERE user_id = $1
-                    AND (last_totp_counter IS NULL OR last_totp_counter < $2)
-                  RETURNING user_id`,
-                [user.id, counter]);
-              if (!accepted.rows[0]) return false;
-              await writePlatformAuditEvent(client, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: false });
-              return true;
-            });
-          }
-        } catch (error) {
-          // Cryptographic input errors mean an invalid code; database/audit
-          // errors must propagate so we never report a successful login.
-          if (!(error instanceof Error) || !/MFA|authenticator/i.test(error.message)) throw error;
-          validMfa = false;
+          counter = matchingTotpCounter(secret, body.totpCode);
+        } catch {
+          counter = null;
+        }
+        if (counter !== null) {
+          // Keep replay prevention and its audit record in one transaction:
+          // an audit failure rolls back consumption of this authenticator step.
+          validMfa = await withAuthTransaction(options.database, async client => {
+            const accepted = await client.query<{ user_id: string }>(
+              `UPDATE public.user_mfa SET last_totp_counter = $2, updated_at = now()
+                WHERE user_id = $1
+                  AND (last_totp_counter IS NULL OR last_totp_counter < $2)
+                RETURNING user_id`,
+              [user.id, counter]);
+            if (!accepted.rows[0]) return false;
+            await writePlatformAuditEvent(client, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: false });
+            return true;
+          });
         }
       } else if (body.recoveryCode) {
         validMfa = await withAuthTransaction(options.database, async client => {
