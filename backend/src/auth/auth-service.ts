@@ -10,11 +10,53 @@ export interface AuthQueryResult<Row = Record<string, unknown>> {
   rows: Row[];
 }
 
+export interface AuthTransactionClient {
+  query<Row = Record<string, unknown>>(
+    sql: string,
+    values?: unknown[]
+  ): Promise<AuthQueryResult<Row>>;
+  release(): void;
+}
+
 export interface AuthDatabase {
   query<Row = Record<string, unknown>>(
     sql: string,
     values?: unknown[]
   ): Promise<AuthQueryResult<Row>>;
+  // Optional to keep lightweight query-only test doubles compatible.
+  // Production authentication state changes must use withAuthTransaction.
+  connect?(): Promise<AuthTransactionClient>;
+}
+
+/**
+ * Runs platform authentication work in a dedicated transaction.
+ * Deliberately does not set app.tenant_id: platform auth tables are global,
+ * and tenant context must only be established by tenant authorization.
+ */
+export async function withAuthTransaction<T>(
+  database: AuthDatabase,
+  operation: (client: AuthTransactionClient) => Promise<T>
+): Promise<T> {
+  if (!database.connect) {
+    throw new Error("Authentication database transactions are not available");
+  }
+
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await operation(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Preserve the original operation or commit error.
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export interface EmailDelivery {
