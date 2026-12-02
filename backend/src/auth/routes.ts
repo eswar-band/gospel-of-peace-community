@@ -4,7 +4,7 @@ import {
   createId, createOpaqueToken, EMAIL_VERIFICATION_TTL_MS, hashOpaqueToken,
   hashPassword, normalizeEmail, PASSWORD_RESET_TTL_MS, parseSessionCookie,
   SESSION_TTL_SECONDS, sessionCookie, clearSessionCookie, verifyPassword,
-  DUMMY_PASSWORD_HASH, type AuthDatabase, type EmailDelivery
+  DUMMY_PASSWORD_HASH, withAuthTransaction, type AuthDatabase, type EmailDelivery
 } from "./auth-service.js";
 import { decryptTotpSecret, hashRecoveryCode, matchingTotpCounter } from "./totp.js";
 import { writePlatformAuditEvent } from "./audit.js";
@@ -191,30 +191,42 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
           const secret = decryptTotpSecret(user.secret_ciphertext, user.secret_nonce, user.secret_tag, options.mfaEncryptionKey);
           const counter = matchingTotpCounter(secret, body.totpCode);
           if (counter !== null) {
-            // Atomic monotonic compare-and-set: concurrent requests and reused
-            // codes from an already accepted time step cannot authenticate.
-            const accepted = await options.database.query<{ user_id: string }>(
-              `UPDATE public.user_mfa SET last_totp_counter = $2, updated_at = now()
-                WHERE user_id = $1
-                  AND (last_totp_counter IS NULL OR last_totp_counter < $2)
-                RETURNING user_id`,
-              [user.id, counter]);
-            validMfa = Boolean(accepted.rows[0]);
+            // Keep replay prevention and its audit record in one transaction:
+            // an audit failure rolls back consumption of this authenticator step.
+            validMfa = await withAuthTransaction(options.database, async client => {
+              const accepted = await client.query<{ user_id: string }>(
+                `UPDATE public.user_mfa SET last_totp_counter = $2, updated_at = now()
+                  WHERE user_id = $1
+                    AND (last_totp_counter IS NULL OR last_totp_counter < $2)
+                  RETURNING user_id`,
+                [user.id, counter]);
+              if (!accepted.rows[0]) return false;
+              await writePlatformAuditEvent(client, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: false });
+              return true;
+            });
           }
-        } catch { validMfa = false; }
+        } catch (error) {
+          // Cryptographic input errors mean an invalid code; database/audit
+          // errors must propagate so we never report a successful login.
+          if (!(error instanceof Error) || !/MFA|authenticator/i.test(error.message)) throw error;
+          validMfa = false;
+        }
       } else if (body.recoveryCode) {
-        const consumed = await options.database.query<{ id: string }>(
-          `UPDATE public.user_mfa_recovery_codes SET used_at = now()
-            WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id`,
-          [user.id, hashRecoveryCode(body.recoveryCode)]);
-        validMfa = Boolean(consumed.rows[0]);
+        validMfa = await withAuthTransaction(options.database, async client => {
+          const consumed = await client.query<{ id: string }>(
+            `UPDATE public.user_mfa_recovery_codes SET used_at = now()
+              WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id`,
+            [user.id, hashRecoveryCode(body.recoveryCode!)]);
+          if (!consumed.rows[0]) return false;
+          await writePlatformAuditEvent(client, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: true });
+          return true;
+        });
       }
       if (!validMfa) {
         await recordFailedAttempt();
         await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_denied", "denied");
         return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });
       }
-      await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: Boolean(body.recoveryCode) });
     }
     await options.database.query(
       `INSERT INTO public.user_auth_security (user_id, failed_attempts, updated_at)
