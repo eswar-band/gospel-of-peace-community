@@ -17,7 +17,7 @@ const targetId = "20000000-0000-4000-8000-000000000002";
 describe("Super Admin MFA reset administration", () => {
   it("requires a recent MFA-authenticated Super Admin and atomically resets another Super Admin", async () => {
     const query = vi.fn(async (sql: string, values?: unknown[]) => {
-      if (sql.includes("SELECT u.email FROM public.users")) return { rows: [{ email: "target@example.org" }] };
+      if (sql.includes("SELECT target.email")) return { rows: [{ email: "target@example.org" }] };
       if (sql.includes("WITH actor AS MATERIALIZED")) {
         return { rows: [{
           resource_id: targetId,
@@ -43,8 +43,12 @@ describe("Super Admin MFA reset administration", () => {
     });
     expect(query).toHaveBeenCalledTimes(2);
     const [emailSql, emailValues] = query.mock.calls[0]!;
-    expect(emailSql).toContain("JOIN public.user_mfa m ON m.user_id = u.id");
-    expect(emailValues?.[0]).toBe(targetId);
+    expect(emailSql).toContain("JOIN public.user_mfa actor_mfa");
+    expect(emailSql).toContain("JOIN public.user_mfa target_mfa");
+    expect(emailSql).toContain("target.id <> actor.user_id");
+    expect(emailSql).toContain("r.role_key = 'super_admin'");
+    expect(emailSql).toContain("s.mfa_verified_at > now() - interval '10 minutes'");
+    expect(emailValues?.[1]).toBe(targetId);
     const [sql, values] = query.mock.calls[1]!;
     expect(sql).toContain("s.mfa_verified_at > now() - interval '10 minutes'");
     expect(sql).toContain("u.id <> (SELECT user_id FROM actor)");

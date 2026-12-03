@@ -181,7 +181,16 @@ describe("authentication routes", () => {
       if (sql.includes("UPDATE public.user_mfa SET last_totp_counter")) return { rows: [] };
       return { rows: [] };
     });
-    const app = await buildApp({ config: { ...config, mfaEncryptionKey: key }, authDatabase: { query } });
+    const app = await buildApp({
+      config: { ...config, mfaEncryptionKey: key },
+      authDatabase: {
+        query,
+        connect: async () => ({
+          query,
+          release: vi.fn()
+        })
+      }
+    });
     const response = await app.inject({
       method: "POST", url: "/auth/login",
       headers: { origin: "https://church.example.org" },
@@ -242,7 +251,7 @@ describe("Super Admin MFA administrative recovery", () => {
       if (sql.includes("WITH actor AS MATERIALIZED")) {
         return { rows: [{ resource_id: "target-admin-id", sessions_revoked: "2", recovery_codes_invalidated: "8" }] };
       }
-      if (sql.includes("SELECT u.email FROM public.users")) return { rows: [{ email: "target@example.org" }] };
+      if (sql.includes("SELECT target.email")) return { rows: [{ email: "target@example.org" }] };
       if (sql.includes("INSERT INTO public.email_outbox")) return { rows: [{ id: "outbox-id" }] };
       return { rows: [{ user_id: "actor-admin-id", email: "actor@example.org" }] };
     });
@@ -264,7 +273,7 @@ describe("Super Admin MFA administrative recovery", () => {
       sessionsRevoked: 2,
       recoveryCodesInvalidated: 8
     });
-    const resetSql = statements.find(sql => sql.includes("WITH actor AS MATERIALIZED")) ?? "";
+    const resetSql = statements.find(sql => sql.includes("UPDATE public.user_mfa m")) ?? "";
     expect(resetSql).toContain("s.mfa_verified_at > now() - interval '10 minutes'");
     expect(resetSql).toContain("u.id <> (SELECT user_id FROM actor)");
     expect(resetSql).toContain("r.role_key = 'super_admin'");
