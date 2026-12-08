@@ -134,33 +134,257 @@ describe("authentication routes", () => {
   });
   it("records failed password attempts and applies a bounded account lockout", async () => {
     const passwordHash = await hashPassword("a-long-test-password-123");
-    const queries: string[] = [];
-    const query = vi.fn(async (sql: string) => {
-      queries.push(sql);
-      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
-        return { rows: [{
-          id: "user-lock-1", email: "person@example.org", password_hash: passwordHash,
-          status: "active", email_verified_at: new Date(), is_super_admin: false,
-          mfa_enabled_at: null, secret_ciphertext: null, secret_nonce: null,
-          secret_tag: null, locked_until: null
-        }] };
-      }
+    const transactionStatements: string[] = [];
+
+    const transactionQuery = vi.fn(async (sql: string) => {
+      transactionStatements.push(sql);
+
       if (sql.includes("INSERT INTO public.user_auth_security")) {
-        return { rows: [{ locked_until: new Date(Date.now() + 900000), newly_locked: true }] };
+        return {
+          rows: [{
+            locked_until: new Date(Date.now() + 900000),
+            newly_locked: true
+          }]
+        };
       }
+
       return { rows: [] };
     });
-    const app = await buildApp({ config, authDatabase: { query } });
-    const response = await app.inject({
-      method: "POST", url: "/auth/login",
-      headers: { origin: "https://church.example.org" },
-      payload: { email: "person@example.org", password: "incorrect-password" }
+
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return {
+          rows: [{
+            id: "user-lock-1",
+            email: "person@example.org",
+            password_hash: passwordHash,
+            status: "active",
+            email_verified_at: new Date(),
+            is_super_admin: false,
+            mfa_enabled_at: null,
+            secret_ciphertext: null,
+            secret_nonce: null,
+            secret_tag: null,
+            locked_until: null
+          }]
+        };
+      }
+
+      return { rows: [] };
     });
+
+    const release = vi.fn();
+
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query,
+        connect: async () => ({
+          query: transactionQuery,
+          release
+        })
+      }
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
+      payload: {
+        email: "person@example.org",
+        password: "incorrect-password"
+      }
+    });
+
     expect(response.statusCode).toBe(401);
-    expect(queries.some(sql => sql.includes("interval '15 minutes'"))).toBe(true);
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO public.email_outbox"), expect.arrayContaining([
-      expect.any(String), "login_lockout", expect.any(Buffer), expect.any(Buffer), expect.any(Buffer), expect.any(String)
-    ]));
+    expect(transactionQuery).toHaveBeenCalledWith(
+      expect.stringContaining("interval '15 minutes'"),
+      ["user-lock-1"]
+    );
+    expect(transactionQuery).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO public.email_outbox"),
+      expect.arrayContaining([
+        expect.any(String),
+        "login_lockout",
+        expect.any(String),
+        expect.any(Buffer),
+        expect.any(Buffer),
+        expect.any(Buffer)
+      ])
+    );
+    expect(transactionStatements).toContain("BEGIN");
+    expect(transactionStatements).toContain("COMMIT");
+    expect(release).toHaveBeenCalledOnce();
+
+    await app.close();
+  });
+
+  it("rolls back a Super Admin lockout when its mandatory audit event fails", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    const transactionStatements: string[] = [];
+    const transactionQuery = vi.fn(async (sql: string) => {
+      transactionStatements.push(sql);
+
+      if (sql.includes("INSERT INTO public.user_auth_security")) {
+        return {
+          rows: [{
+            locked_until: new Date(Date.now() + 900000),
+            newly_locked: true
+          }]
+        };
+      }
+
+      if (sql.includes("INSERT INTO public.audit_logs")) {
+        throw new Error("Simulated audit database failure");
+      }
+
+      return { rows: [] };
+    });
+
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return {
+          rows: [{
+            id: "super-admin-1",
+            email: "admin@example.org",
+            password_hash: passwordHash,
+            status: "active",
+            email_verified_at: new Date(),
+            is_super_admin: true,
+            mfa_enabled_at: null,
+            secret_ciphertext: null,
+            secret_nonce: null,
+            secret_tag: null,
+            locked_until: null
+          }]
+        };
+      }
+
+      return { rows: [] };
+    });
+
+    const release = vi.fn();
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query,
+        connect: async () => ({
+          query: transactionQuery,
+          release
+        })
+      }
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
+      payload: {
+        email: "admin@example.org",
+        password: "incorrect-password"
+      }
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(transactionStatements).toContain("BEGIN");
+    expect(transactionStatements).toContain("ROLLBACK");
+    expect(transactionStatements).not.toContain("COMMIT");
+    expect(transactionStatements.some(sql =>
+      sql.includes("INSERT INTO public.email_outbox")
+    )).toBe(false);
+    expect(release).toHaveBeenCalledOnce();
+
+    await app.close();
+  });
+
+  it("rolls back a Super Admin lockout when the configured security email cannot be queued", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    const transactionStatements: string[] = [];
+
+    const transactionQuery = vi.fn(async (sql: string) => {
+      transactionStatements.push(sql);
+
+      if (sql.includes("INSERT INTO public.user_auth_security")) {
+        return {
+          rows: [{
+            locked_until: new Date(Date.now() + 900000),
+            newly_locked: true
+          }]
+        };
+      }
+
+      if (sql.includes("INSERT INTO public.email_outbox")) {
+        throw new Error("Simulated email outbox failure");
+      }
+
+      return { rows: [] };
+    });
+
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return {
+          rows: [{
+            id: "super-admin-1",
+            email: "admin@example.org",
+            password_hash: passwordHash,
+            status: "active",
+            email_verified_at: new Date(),
+            is_super_admin: true,
+            mfa_enabled_at: null,
+            secret_ciphertext: null,
+            secret_nonce: null,
+            secret_tag: null,
+            locked_until: null
+          }]
+        };
+      }
+
+      return { rows: [] };
+    });
+
+    const release = vi.fn();
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query,
+        connect: async () => ({
+          query: transactionQuery,
+          release
+        })
+      }
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
+      payload: {
+        email: "admin@example.org",
+        password: "incorrect-password"
+      }
+    });
+
+    expect(response.statusCode).toBe(500);
+    expect(transactionStatements).toContain("BEGIN");
+    expect(transactionStatements).toContain("ROLLBACK");
+    expect(transactionStatements).not.toContain("COMMIT");
+    expect(transactionQuery).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO public.audit_logs"),
+      expect.any(Array)
+    );
+    expect(transactionQuery).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO public.email_outbox"),
+      expect.any(Array)
+    );
+    const outboxInsertIndex = transactionStatements.findIndex(
+      sql => sql.includes("INSERT INTO public.email_outbox")
+    );
+    const rollbackIndex = transactionStatements.indexOf("ROLLBACK");
+
+    expect(outboxInsertIndex).toBeGreaterThan(-1);
+    expect(rollbackIndex).toBeGreaterThan(outboxInsertIndex);
+    expect(release).toHaveBeenCalledOnce();
+
     await app.close();
   });
 
@@ -171,11 +395,13 @@ describe("authentication routes", () => {
     const encrypted = encryptTotpSecret(secret, key);
     const query = vi.fn(async (sql: string) => {
       if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
-        return { rows: [{
-          id: "admin-1", password_hash: passwordHash, status: "active",
-          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(), locked_until: null,
-          secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
-        }] };
+        return {
+          rows: [{
+            id: "admin-1", password_hash: passwordHash, status: "active",
+            email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(), locked_until: null,
+            secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+          }]
+        };
       }
       // No row means the counter is equal to or older than the stored counter.
       if (sql.includes("UPDATE public.user_mfa SET last_totp_counter")) return { rows: [] };
@@ -215,15 +441,28 @@ describe("authentication routes", () => {
     const encrypted = encryptTotpSecret("JBSWY3DPEHPK3PXP", key);
     const query = vi.fn(async (sql: string) => {
       if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
-        return { rows: [{
-          id: "admin-1", password_hash: passwordHash, status: "active",
-          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
-          secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
-        }] };
+        return {
+          rows: [{
+            id: "admin-1", password_hash: passwordHash, status: "active",
+            email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
+            secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+          }]
+        };
       }
       return { rows: [] };
     });
-    const app = await buildApp({ config: { ...config, mfaEncryptionKey: key }, authDatabase: { query } });
+    const release = vi.fn();
+
+    const app = await buildApp({
+      config: { ...config, mfaEncryptionKey: key },
+      authDatabase: {
+        query,
+        connect: async () => ({
+          query,
+          release
+        })
+      }
+    });
     const response = await app.inject({
       method: "POST", url: "/auth/login",
       headers: { origin: "https://church.example.org" },
@@ -235,6 +474,10 @@ describe("authentication routes", () => {
       expect.stringContaining("INSERT INTO public.audit_logs"),
       expect.any(Array)
     );
+
+    expect(query).toHaveBeenCalledWith("BEGIN");
+    expect(query).toHaveBeenCalledWith("COMMIT");
+    expect(release).toHaveBeenCalledOnce();
     await app.close();
   });
 

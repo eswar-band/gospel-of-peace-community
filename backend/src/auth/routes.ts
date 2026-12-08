@@ -57,7 +57,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
   // Reject cross-origin browser POSTs before any cookie/session-sensitive auth action.
   app.addHook("preHandler", async (request, reply) => {
     if (request.method === "POST" && request.url.startsWith("/auth/") &&
-        !trustedOrigin(request.headers.origin, options.publicBaseUrl, request.tenant?.hostname)) {
+      !trustedOrigin(request.headers.origin, options.publicBaseUrl, request.tenant?.hostname)) {
       return reply.code(403).send({ error: "Forbidden", message: "A trusted browser origin is required." });
     }
   });
@@ -127,55 +127,82 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     const passwordHashToCheck = user?.password_hash ?? await DUMMY_PASSWORD_HASH;
     const passwordValid = await verifyPassword(passwordHashToCheck, body.password);
     const currentlyLocked = Boolean(user?.locked_until && new Date(user.locked_until).getTime() > Date.now());
-    const recordFailedAttempt = async (): Promise<void> => {
+    const recordFailedAttempt = async (recordMfaDenial = false): Promise<void> => {
       if (!user) return;
-      const locked = await options.database!.query<{ locked_until: Date; newly_locked: boolean }>(
-        `INSERT INTO public.user_auth_security
-           (user_id, failed_attempts, window_started_at, last_failure_at, locked_until, lockout_alerted_at)
-         VALUES ($1, 1, now(), now(), NULL, NULL)
-         ON CONFLICT (user_id) DO UPDATE SET
-           failed_attempts = CASE
-             WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes' THEN 1
-             ELSE public.user_auth_security.failed_attempts + 1 END,
-           window_started_at = CASE
-             WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes' THEN now()
-             ELSE public.user_auth_security.window_started_at END,
-           last_failure_at = now(),
-           locked_until = CASE
-             WHEN public.user_auth_security.locked_until > now() THEN public.user_auth_security.locked_until
-             WHEN (CASE WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes'
-                        THEN 1 ELSE public.user_auth_security.failed_attempts + 1 END) >= 5
-               THEN now() + interval '15 minutes'
-             ELSE NULL END,
-           lockout_alerted_at = CASE
-             WHEN public.user_auth_security.locked_until IS NULL
-               OR public.user_auth_security.locked_until <= now()
-             THEN CASE
-               WHEN (CASE WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes'
-                          THEN 1 ELSE public.user_auth_security.failed_attempts + 1 END) >= 5
-               THEN now() ELSE NULL END
-             ELSE public.user_auth_security.lockout_alerted_at END,
-           updated_at = now()
-         RETURNING locked_until, (lockout_alerted_at = updated_at) AS newly_locked`,
-        [user.id]);
-      const lock = locked.rows[0];
-      if (lock?.newly_locked) {
-        if (user.is_super_admin) {
-          await writePlatformAuditEvent(options.database!, user.id, "auth.account_temporarily_locked", "denied");
-        } else {
-          request.log.warn({ userId: user.id }, "Account sign-in temporarily locked after repeated failures");
-        }
-        if (options.emailOutboxEncryptionKey) {
-          try {
+      await withAuthTransaction(options.database!, async client => {
+        const locked = await client.query<{ locked_until: Date; newly_locked: boolean }>(
+          `INSERT INTO public.user_auth_security
+			 (user_id, failed_attempts, window_started_at, last_failure_at, locked_until, lockout_alerted_at)
+		   VALUES ($1, 1, now(), now(), NULL, NULL)
+		   ON CONFLICT (user_id) DO UPDATE SET
+			 failed_attempts = CASE
+			   WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes' THEN 1
+			   ELSE public.user_auth_security.failed_attempts + 1 END,
+			 window_started_at = CASE
+			   WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes' THEN now()
+			   ELSE public.user_auth_security.window_started_at END,
+			 last_failure_at = now(),
+			 locked_until = CASE
+			   WHEN public.user_auth_security.locked_until > now() THEN public.user_auth_security.locked_until
+			   WHEN (CASE WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes'
+						  THEN 1 ELSE public.user_auth_security.failed_attempts + 1 END) >= 5
+				 THEN now() + interval '15 minutes'
+			   ELSE NULL END,
+			 lockout_alerted_at = CASE
+			   WHEN public.user_auth_security.locked_until IS NULL
+				 OR public.user_auth_security.locked_until <= now()
+			   THEN CASE
+				 WHEN (CASE WHEN public.user_auth_security.window_started_at < now() - interval '15 minutes'
+							THEN 1 ELSE public.user_auth_security.failed_attempts + 1 END) >= 5
+				 THEN now() ELSE NULL END
+			   ELSE public.user_auth_security.lockout_alerted_at END,
+			 updated_at = now()
+		   RETURNING locked_until, (lockout_alerted_at = updated_at) AS newly_locked`,
+          [user.id]
+        );
+
+        const lock = locked.rows[0];
+
+        if (lock?.newly_locked) {
+          if (user.is_super_admin) {
+            await writePlatformAuditEvent(
+              client,
+              user.id,
+              "auth.account_temporarily_locked",
+              "denied"
+            );
+          } else {
+            request.log.warn(
+              { userId: user.id },
+              "Account sign-in temporarily locked after repeated failures"
+            );
+          }
+
+          if (options.emailOutboxEncryptionKey) {
             const lockedUntil = new Date(lock.locked_until).toISOString();
-            await enqueueSecurityEmail(options.database!, options.emailOutboxEncryptionKey, {
-              type: "login_lockout", email: user.email, lockedUntil
-            }, `login-lockout:${user.id}:${lockedUntil}`);
-          } catch (error) {
-            request.log.error({ err: error }, "Could not queue login security alert");
+
+            await enqueueSecurityEmail(
+              client,
+              options.emailOutboxEncryptionKey,
+              {
+                type: "login_lockout",
+                email: user.email,
+                lockedUntil
+              },
+              `login-lockout:${user.id}:${lockedUntil}`
+            );
           }
         }
-      }
+
+        if (recordMfaDenial) {
+          await writePlatformAuditEvent(
+            client,
+            user.id,
+            "super_admin.mfa.login_denied",
+            "denied"
+          );
+        }
+      });
     };
     if (!user || !passwordValid || user.status !== "active" || !user.email_verified_at || currentlyLocked) {
       if (user && !currentlyLocked && (!passwordValid || user.status !== "active" || !user.email_verified_at)) await recordFailedAttempt();
@@ -221,9 +248,11 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
         });
       }
       if (!validMfa) {
-        await recordFailedAttempt();
-        await writePlatformAuditEvent(options.database, user.id, "super_admin.mfa.login_denied", "denied");
-        return reply.code(401).send({ error: "MFA Required", message: "A valid authenticator or unused recovery code is required." });
+        await recordFailedAttempt(true);
+        return reply.code(401).send({
+          error: "MFA Required",
+          message: "A valid authenticator or unused recovery code is required."
+        });
       }
     }
     await options.database.query(
