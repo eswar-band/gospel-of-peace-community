@@ -232,7 +232,6 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
                 RETURNING user_id`,
               [user.id, counter]);
             if (!accepted.rows[0]) return false;
-            await writePlatformAuditEvent(client, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: false });
             return true;
           });
         }
@@ -243,7 +242,6 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
               WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id`,
             [user.id, hashRecoveryCode(body.recoveryCode!)]);
           if (!consumed.rows[0]) return false;
-          await writePlatformAuditEvent(client, user.id, "super_admin.mfa.login_verified", "success", { recoveryCodeUsed: true });
           return true;
         });
       }
@@ -255,23 +253,135 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
         });
       }
     }
-    await options.database.query(
-      `INSERT INTO public.user_auth_security (user_id, failed_attempts, updated_at)
-       VALUES ($1, 0, now())
-       ON CONFLICT (user_id) DO UPDATE SET
-         failed_attempts = 0, window_started_at = NULL, locked_until = NULL,
-         last_failure_at = NULL, updated_at = now()`,
-      [user.id]);
     const previousToken = parseSessionCookie(request.headers.cookie);
-    if (previousToken) await options.database.query("UPDATE public.user_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [hashOpaqueToken(previousToken)]);
     const token = createOpaqueToken();
-    await options.database.query(
-      `INSERT INTO public.user_sessions (id, user_id, token_hash, expires_at, mfa_verified_at)
-       VALUES ($1, $2, $3, now() + ($4 * interval '1 second'), CASE WHEN $5 THEN now() ELSE NULL END)`,
-      [createId(), user.id, hashOpaqueToken(token), SESSION_TTL_SECONDS, Boolean(user.is_super_admin && user.mfa_enabled_at)]);
-    await options.database.query("UPDATE public.users SET last_login_at = now(), updated_at = now() WHERE id = $1", [user.id]);
+    const loginResult = await withAuthTransaction(options.database, async client => {
+      // The MFA reset path locks this same users row before disabling a factor
+      // and revoking sessions. Serializing on it prevents a login that verified
+      // a stale factor from creating a session after the reset has committed.
+      const lockedUserResult = await client.query<{
+        status: string;
+        email_verified_at: Date | string | null;
+        password_hash: string | null;
+      }>(
+        `SELECT status, email_verified_at, password_hash
+           FROM public.users
+          WHERE id = $1
+          FOR UPDATE`,
+        [user.id]
+      );
+      const lockedUser = lockedUserResult.rows[0];
+      if (!lockedUser || lockedUser.status !== "active" ||
+          !lockedUser.email_verified_at || lockedUser.password_hash !== user.password_hash) {
+        return { ok: false as const, reason: "credentials" as const };
+      }
+
+      const roleResult = await client.query<{ is_super_admin: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM public.platform_user_roles
+            WHERE user_id = $1 AND role_key = 'super_admin'
+         ) AS is_super_admin`,
+        [user.id]
+      );
+      const isSuperAdmin = Boolean(roleResult.rows[0]?.is_super_admin);
+      const currentMfaResult = isSuperAdmin
+        ? await client.query<{
+            enabled_at: Date | null;
+            secret_ciphertext: Buffer;
+            secret_nonce: Buffer;
+            secret_tag: Buffer;
+          }>(
+            `SELECT enabled_at, secret_ciphertext, secret_nonce, secret_tag
+               FROM public.user_mfa
+              WHERE user_id = $1
+              FOR UPDATE`,
+            [user.id]
+          )
+        : { rows: [] };
+      const currentMfa = currentMfaResult.rows[0];
+      const mfaEnabled = Boolean(currentMfa?.enabled_at);
+      let mfaVerified = false;
+
+      if (isSuperAdmin && mfaEnabled) {
+        const sameFactor = Boolean(
+          user.mfa_enabled_at &&
+          user.secret_ciphertext &&
+          user.secret_nonce &&
+          user.secret_tag &&
+          currentMfa?.secret_ciphertext?.equals(user.secret_ciphertext) &&
+          currentMfa?.secret_nonce?.equals(user.secret_nonce) &&
+          currentMfa?.secret_tag?.equals(user.secret_tag)
+        );
+        if (!validMfa || !sameFactor) {
+          return { ok: false as const, reason: "mfa" as const };
+        }
+        mfaVerified = true;
+        await writePlatformAuditEvent(
+          client,
+          user.id,
+          "super_admin.mfa.login_verified",
+          "success",
+          { recoveryCodeUsed: Boolean(body.recoveryCode) }
+        );
+      }
+
+      const securityResult = await client.query<{ locked_until: Date | string | null }>(
+        `SELECT locked_until
+           FROM public.user_auth_security
+          WHERE user_id = $1
+          FOR UPDATE`,
+        [user.id]
+      );
+      const lockedUntil = securityResult.rows[0]?.locked_until;
+      if (lockedUntil && new Date(lockedUntil).getTime() > Date.now()) {
+        return { ok: false as const, reason: "locked" as const };
+      }
+
+      await client.query(
+        `INSERT INTO public.user_auth_security (user_id, failed_attempts, updated_at)
+         VALUES ($1, 0, now())
+         ON CONFLICT (user_id) DO UPDATE SET
+           failed_attempts = 0, window_started_at = NULL, locked_until = NULL,
+           last_failure_at = NULL, updated_at = now()`,
+        [user.id]
+      );
+      if (previousToken) {
+        await client.query(
+          "UPDATE public.user_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
+          [hashOpaqueToken(previousToken)]
+        );
+      }
+      await client.query(
+        `INSERT INTO public.user_sessions (id, user_id, token_hash, expires_at, mfa_verified_at)
+         VALUES ($1, $2, $3, now() + ($4 * interval '1 second'), CASE WHEN $5 THEN now() ELSE NULL END)`,
+        [createId(), user.id, hashOpaqueToken(token), SESSION_TTL_SECONDS, mfaVerified]
+      );
+      await client.query(
+        "UPDATE public.users SET last_login_at = now(), updated_at = now() WHERE id = $1",
+        [user.id]
+      );
+
+      return {
+        ok: true as const,
+        mfaSetupRequired: isSuperAdmin && !mfaEnabled
+      };
+    });
+
+    if (!loginResult.ok) {
+      if (loginResult.reason === "mfa") {
+        await recordFailedAttempt(true);
+        return reply.code(401).send({
+          error: "MFA Required",
+          message: "A valid authenticator or unused recovery code is required."
+        });
+      }
+      return reply.code(401).send({
+        error: "Invalid Credentials",
+        message: "Email or password is incorrect, or the account is not verified."
+      });
+    }
     reply.header("set-cookie", sessionCookie(token, options.secureCookies));
-    return reply.send({ message: "Signed in successfully.", ...(user.is_super_admin && !user.mfa_enabled_at ? { mfaSetupRequired: true } : {}) });
+    return reply.send({ message: "Signed in successfully.", ...(loginResult.mfaSetupRequired ? { mfaSetupRequired: true } : {}) });
   });
 
   app.post("/auth/logout", async (request, reply) => {
