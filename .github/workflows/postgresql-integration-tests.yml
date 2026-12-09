@@ -111,5 +111,5 @@ jobs:
       - name: Run backend PostgreSQL integration tests
         run: npm run test:postgres --prefix backend
         env:
-          DATABASE_URL: postgresql://gpc_test_app:integration-only-password@localhost:5432/gpc_test
+          DATABASE_URL: postgresql://gpc_test_app:integration-only-password@localhost:5432/gpc_test?options=-c%20role%3Dgpc_app_runtime
           DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/gpc_test
