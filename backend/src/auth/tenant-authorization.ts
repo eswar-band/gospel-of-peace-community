@@ -42,6 +42,10 @@ export async function resolveTenantAuthorization(
          FROM public.user_sessions s JOIN public.users u ON u.id = s.user_id
         WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND s.idle_expires_at > now()
           AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+          AND (NOT EXISTS (
+                 SELECT 1 FROM public.user_mfa m
+                  WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL
+               ) OR s.mfa_verified_at > now() - interval '10 minutes')
         LIMIT 1`, [hashOpaqueToken(token)]);
     const user = session.rows[0];
     if (!user) {
@@ -55,11 +59,7 @@ export async function resolveTenantAuthorization(
     if (platformRole.rows[0]) {
       const mfa = await client.query<{ enabled_at: Date | null }>(
         "SELECT enabled_at FROM public.user_mfa WHERE user_id = $1 LIMIT 1", [user.user_id]);
-      if (!mfa.rows[0]?.enabled_at || !user.mfa_verified_at ||
-          !(await client.query(
-            "SELECT 1 WHERE $1::timestamptz > now() - interval '10 minutes'",
-            [user.mfa_verified_at]
-          )).rows[0]) {
+      if (!mfa.rows[0]?.enabled_at || !user.mfa_verified_at) {
         await client.query("ROLLBACK");
         return { status: "forbidden" };
       }
