@@ -81,16 +81,30 @@ describe("Super Admin MFA reset administration", () => {
   });
 
   it("does not disclose or reset an ineligible target or an actor without recent MFA", async () => {
-    const query = vi.fn(async () => ({ rows: [] }));
-    const app = await buildApp({ config, authDatabase: { query } });
+    const actorId = "10000000-0000-4000-8000-000000000001";
+    const statements: string[] = [];
+    const transactionQuery = vi.fn(async (sql: string) => {
+      statements.push(sql);
+      if (sql.includes("SELECT user_id FROM public.user_sessions")) return { rows: [{ user_id: actorId }] };
+      if (sql.includes("ORDER BY id FOR UPDATE")) return { rows: [{ id: actorId }, { id: targetId }] };
+      return { rows: [] };
+    });
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query: vi.fn(async () => ({ rows: [] })),
+        connect: async () => ({ query: transactionQuery, release: vi.fn() })
+      }
+    });
     const response = await app.inject({
       method: "POST",
-      url: `/auth/platform/super-admins/${targetId}/mfa/reset`,
+      url: "/auth/platform/super-admins/" + targetId + "/mfa/reset",
       headers: { origin: "https://church.example.org", cookie: actorCookie }
     });
 
     expect(response.statusCode).toBe(404);
     expect(response.json().error).toBe("MFA Reset Unavailable");
+    expect(statements.some(sql => sql.includes("UPDATE public.user_mfa SET enabled_at"))).toBe(false);
     await app.close();
   });
 
