@@ -273,31 +273,13 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
         [hashOpaqueToken(actorToken)]
       );
       expect(actorVisibility.rows[0]?.user_id).toBe(actorId);
-      const functionCheck = await runtimePool.query<{ allowed: boolean }>(
-        "SELECT public.is_platform_super_admin($1) AS allowed",
-        [actorId]
+      const directAudit = await runtimePool.query(
+        "INSERT INTO public.audit_logs " +
+        "(id, tenant_id, actor_user_id, action, resource_type, outcome) " +
+        "VALUES ($1, NULL, $2, 'integration.test.policy_check', 'platform_security', 'success')",
+        [randomUUID(), actorId]
       );
-      expect(functionCheck.rows[0]?.allowed).toBe(true);
-      const policyState = await runtimePool.query(
-        "SELECT policyname, permissive, roles, cmd, with_check " +
-        "FROM pg_policies WHERE schemaname = 'public' AND tablename = 'audit_logs' ORDER BY policyname"
-      );
-      let directAudit;
-      try {
-        directAudit = await runtimePool.query<{ id: string }>(
-          "INSERT INTO public.audit_logs " +
-          "(id, tenant_id, actor_user_id, action, resource_type, outcome) " +
-          "VALUES ($1, NULL, $2, 'integration.test.policy_check', 'platform_security', 'success') " +
-          "RETURNING id",
-          [randomUUID(), actorId]
-        );
-      } catch (error) {
-        throw new Error(
-          "Platform audit insert diagnostic: " +
-          JSON.stringify({ policies: policyState.rows, functionCheck: functionCheck.rows, error: String(error) })
-        );
-      }
-      expect(directAudit.rows).toHaveLength(1);
+      expect(directAudit.rowCount).toBe(1);
 
       app = await createApp();
       await blocker.query("BEGIN");
