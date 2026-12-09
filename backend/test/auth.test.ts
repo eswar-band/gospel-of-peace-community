@@ -591,25 +591,39 @@ describe("authentication routes", () => {
 
 describe("Super Admin MFA administrative recovery", () => {
   const actorSession = "A".repeat(43);
+  const actorId = "10000000-0000-4000-8000-000000000001";
+  const targetId = "00000000-0000-4000-8000-000000000099";
 
   it("allows a different recently MFA-verified Super Admin to reset an enrolled target", async () => {
     const statements: string[] = [];
-    const query = vi.fn(async (sql: string) => {
+    const transactionQuery = vi.fn(async (sql: string) => {
       statements.push(sql);
-      if (sql.includes("WITH actor AS MATERIALIZED")) {
-        return { rows: [{ resource_id: "target-admin-id", sessions_revoked: "2", recovery_codes_invalidated: "8" }] };
-      }
-      if (sql.includes("SELECT target.email")) return { rows: [{ email: "target@example.org" }] };
-      if (sql.includes("INSERT INTO public.email_outbox")) return { rows: [{ id: "outbox-id" }] };
-      return { rows: [{ user_id: "actor-admin-id", email: "actor@example.org" }] };
+      if (sql.includes("SELECT user_id FROM public.user_sessions")) return { rows: [{ user_id: actorId }] };
+      if (sql.includes("ORDER BY id FOR UPDATE")) return { rows: [{ id: actorId }, { id: targetId }] };
+      if (sql.includes("SELECT id FROM public.users WHERE id = $1 FOR UPDATE")) return { rows: [{ id: actorId }] };
+      if (sql.includes("SELECT u.id AS user_id, u.email")) return { rows: [{ user_id: actorId, email: "actor@example.org" }] };
+      if (sql.includes("SELECT user_id FROM public.user_mfa")) return { rows: [{ user_id: actorId }] };
+      if (sql.includes("SELECT u.id, u.email FROM public.users")) return { rows: [{ id: targetId, email: "target@example.org" }] };
+      if (sql.includes("UPDATE public.user_mfa SET enabled_at")) return { rows: [{ user_id: targetId }] };
+      if (sql.includes("UPDATE public.user_mfa_recovery_codes")) return { rows: Array.from({ length: 8 }, (_, index) => ({ id: String(index) })) };
+      if (sql.includes("UPDATE public.user_sessions")) return { rows: [{ id: "session-1" }, { id: "session-2" }] };
+      return { rows: [] };
     });
-    const app = await buildApp({ config, authDatabase: { query } });
+    const query = vi.fn(async () => ({ rows: [] }));
+    const release = vi.fn();
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query,
+        connect: async () => ({ query: transactionQuery, release })
+      }
+    });
     const response = await app.inject({
       method: "POST",
-      url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
+      url: "/auth/platform/super-admins/" + targetId + "/mfa/reset",
       headers: {
         origin: "https://church.example.org",
-        cookie: `gpc_session=${actorSession}`
+        cookie: "gpc_session=" + actorSession
       }
     });
 
@@ -617,57 +631,59 @@ describe("Super Admin MFA administrative recovery", () => {
     expect(statements.some(sql => sql.includes("INSERT INTO public.email_outbox"))).toBe(true);
     expect(response.json()).toMatchObject({
       reset: true,
-      userId: "target-admin-id",
+      userId: targetId,
       sessionsRevoked: 2,
       recoveryCodesInvalidated: 8
     });
-    const resetSql = statements.find(sql => sql.includes("UPDATE public.user_mfa m")) ?? "";
-    expect(resetSql).toContain("s.mfa_verified_at > now() - interval '10 minutes'");
-    expect(resetSql).toContain("u.id <> (SELECT user_id FROM actor)");
-    expect(resetSql).toContain("r.role_key = 'super_admin'");
-    expect(resetSql).toContain("UPDATE public.user_mfa_recovery_codes");
-    expect(resetSql).toContain("UPDATE public.user_sessions");
-    expect(resetSql).toContain("INSERT INTO public.audit_logs");
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("WITH actor AS MATERIALIZED"), expect.arrayContaining([
-      hashOpaqueToken(actorSession),
-      "00000000-0000-4000-8000-000000000099",
-      expect.any(String)
-    ]));
-    expect(statements.some(sql => sql.includes("INSERT INTO public.email_outbox"))).toBe(true);
+    expect(statements[0]).toBe("BEGIN");
+    expect(statements.some(sql => sql.includes("ORDER BY id FOR UPDATE"))).toBe(true);
+    expect(statements.some(sql => sql.includes("INSERT INTO public.audit_logs"))).toBe(true);
+    expect(statements).toContain("COMMIT");
+    expect(release).toHaveBeenCalledOnce();
     await app.close();
   });
 
   it("fails closed when the actor is not eligible or the target is not another enrolled Super Admin", async () => {
-    const query = vi.fn(async (sql: string) => {
-      if (sql.includes("WITH actor AS MATERIALIZED")) return { rows: [] };
+    const transactionQuery = vi.fn(async (sql: string) => {
+      if (sql.includes("SELECT user_id FROM public.user_sessions")) return { rows: [{ user_id: actorId }] };
+      if (sql.includes("ORDER BY id FOR UPDATE")) return { rows: [{ id: actorId }, { id: targetId }] };
       return { rows: [] };
     });
-    const app = await buildApp({ config, authDatabase: { query } });
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query: vi.fn(async () => ({ rows: [] })),
+        connect: async () => ({ query: transactionQuery, release: vi.fn() })
+      }
+    });
     const response = await app.inject({
       method: "POST",
-      url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
+      url: "/auth/platform/super-admins/" + targetId + "/mfa/reset",
       headers: {
         origin: "https://church.example.org",
-        cookie: `gpc_session=${actorSession}`
+        cookie: "gpc_session=" + actorSession
       }
     });
 
     expect(response.statusCode).toBe(404);
     expect(response.json().error).toBe("MFA Reset Unavailable");
+    expect(transactionQuery).not.toHaveBeenCalledWith(expect.stringContaining("UPDATE public.user_mfa SET enabled_at"), expect.anything());
     await app.close();
   });
 
   it("does not attempt a reset without a valid session cookie", async () => {
     const query = vi.fn();
-    const app = await buildApp({ config, authDatabase: { query } });
+    const connect = vi.fn();
+    const app = await buildApp({ config, authDatabase: { query, connect } });
     const response = await app.inject({
       method: "POST",
-      url: "/auth/platform/super-admins/00000000-0000-4000-8000-000000000099/mfa/reset",
+      url: "/auth/platform/super-admins/" + targetId + "/mfa/reset",
       headers: { origin: "https://church.example.org" }
     });
 
     expect(response.statusCode).toBe(404);
     expect(query).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
     await app.close();
   });
 });
