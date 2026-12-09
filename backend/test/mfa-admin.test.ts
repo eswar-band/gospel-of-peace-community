@@ -186,7 +186,7 @@ describe("transactional MFA enrollment authorization", () => {
       if (sql.includes("SELECT id FROM public.users")) return { rows: [{ id: adminId }] };
       if (sql.includes("SELECT u.id AS user_id, u.email")) return { rows: [{ user_id: adminId, email: "admin@example.org" }] };
       if (sql.includes("SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa WHERE user_id = $1 FOR UPDATE")) {
-        return { rows: [{ ...encrypted, enabled_at: null }] };
+        return { rows: [{ secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag, enabled_at: null }] };
       }
       if (sql.includes("WITH enabled AS")) return { rows: Array.from({ length: 10 }, (_, index) => ({ id: String(index) })) };
       if (sql.includes("UPDATE public.user_sessions") && sql.includes("mfa_verified_at = now()")) return { rows: [{ id: "session-1" }] };
@@ -197,7 +197,7 @@ describe("transactional MFA enrollment authorization", () => {
         return { rows: [{ user_id: adminId, email: "admin@example.org" }] };
       }
       if (sql.includes("SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa")) {
-        return { rows: [{ ...encrypted, enabled_at: null }] };
+        return { rows: [{ secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag, enabled_at: null }] };
       }
       return { rows: [] };
     });
@@ -236,7 +236,7 @@ describe("transactional MFA enrollment authorization", () => {
         return { rows: [{ user_id: adminId, email: "admin@example.org" }] };
       }
       if (sql.includes("SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa")) {
-        return { rows: [{ ...encrypted, enabled_at: null }] };
+        return { rows: [{ secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag, enabled_at: null }] };
       }
       return { rows: [] };
     });
