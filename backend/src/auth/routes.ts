@@ -208,49 +208,18 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       if (user && !currentlyLocked && (!passwordValid || user.status !== "active" || !user.email_verified_at)) await recordFailedAttempt();
       return reply.code(401).send({ error: "Invalid Credentials", message: "Email or password is incorrect, or the account is not verified." });
     }
+    let matchedTotpCounter: number | null = null;
     if (user.is_super_admin && user.mfa_enabled_at) {
       if (!options.mfaEncryptionKey || !user.secret_ciphertext || !user.secret_nonce || !user.secret_tag) {
         return reply.code(503).send({ error: "MFA Unavailable", message: "Super Admin MFA cannot be verified right now." });
       }
-      let validMfa = false;
       if (body.totpCode) {
-        let counter: number | null = null;
         try {
           const secret = decryptTotpSecret(user.secret_ciphertext, user.secret_nonce, user.secret_tag, options.mfaEncryptionKey);
-          counter = matchingTotpCounter(secret, body.totpCode);
+          matchedTotpCounter = matchingTotpCounter(secret, body.totpCode);
         } catch {
-          counter = null;
+          matchedTotpCounter = null;
         }
-        if (counter !== null) {
-          // Keep replay prevention and its audit record in one transaction:
-          // an audit failure rolls back consumption of this authenticator step.
-          validMfa = await withAuthTransaction(options.database, async client => {
-            const accepted = await client.query<{ user_id: string }>(
-              `UPDATE public.user_mfa SET last_totp_counter = $2, updated_at = now()
-                WHERE user_id = $1
-                  AND (last_totp_counter IS NULL OR last_totp_counter < $2)
-                RETURNING user_id`,
-              [user.id, counter]);
-            if (!accepted.rows[0]) return false;
-            return true;
-          });
-        }
-      } else if (body.recoveryCode) {
-        validMfa = await withAuthTransaction(options.database, async client => {
-          const consumed = await client.query<{ id: string }>(
-            `UPDATE public.user_mfa_recovery_codes SET used_at = now()
-              WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id`,
-            [user.id, hashRecoveryCode(body.recoveryCode!)]);
-          if (!consumed.rows[0]) return false;
-          return true;
-        });
-      }
-      if (!validMfa) {
-        await recordFailedAttempt(true);
-        return reply.code(401).send({
-          error: "MFA Required",
-          message: "A valid authenticator or unused recovery code is required."
-        });
       }
     }
     const previousToken = parseSessionCookie(request.headers.cookie);
@@ -319,7 +288,38 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
           currentMfa?.secret_nonce?.equals(user.secret_nonce) &&
           currentMfa?.secret_tag?.equals(user.secret_tag)
         );
-        if (!validMfa || !sameFactor) {
+        if (!sameFactor) {
+          return { ok: false as const, reason: "mfa" as const };
+        }
+        if (body.totpCode) {
+          if (matchedTotpCounter === null) {
+            return { ok: false as const, reason: "mfa" as const };
+          }
+          const accepted = await client.query<{ user_id: string }>(
+            `UPDATE public.user_mfa SET last_totp_counter = $2, updated_at = now()
+              WHERE user_id = $1 AND enabled_at IS NOT NULL
+                AND (last_totp_counter IS NULL OR last_totp_counter < $2)
+              RETURNING user_id`,
+            [user.id, matchedTotpCounter]
+          );
+          if (!accepted.rows[0]) {
+            return { ok: false as const, reason: "mfa" as const };
+          }
+        } else if (body.recoveryCode) {
+          const consumed = await client.query<{ id: string }>(
+            `UPDATE public.user_mfa_recovery_codes SET used_at = now()
+              WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+                AND EXISTS (
+                  SELECT 1 FROM public.user_mfa
+                   WHERE user_id = $1 AND enabled_at IS NOT NULL
+                )
+              RETURNING id`,
+            [user.id, hashRecoveryCode(body.recoveryCode)]
+          );
+          if (!consumed.rows[0]) {
+            return { ok: false as const, reason: "mfa" as const };
+          }
+        } else {
           return { ok: false as const, reason: "mfa" as const };
         }
         mfaVerified = true;
@@ -332,6 +332,12 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
         );
       }
 
+      await client.query(
+        `INSERT INTO public.user_auth_security (user_id, failed_attempts, updated_at)
+         VALUES ($1, 0, now())
+         ON CONFLICT (user_id) DO NOTHING`,
+        [user.id]
+      );
       const securityResult = await client.query<{ locked_until: Date | string | null }>(
         `SELECT locked_until
            FROM public.user_auth_security
