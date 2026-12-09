@@ -262,6 +262,26 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
       await createMfaFactor(targetId, targetSecret);
       await createSession({ userId: actorId, token: actorToken, mfaVerified: true });
 
+      const actorVisibility = await runtimePool.query<{ user_id: string }>(
+        "SELECT u.id AS user_id FROM public.user_sessions s " +
+        "JOIN public.users u ON u.id = s.user_id " +
+        "JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin' " +
+        "JOIN public.user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL " +
+        "WHERE s.token_hash = $1 AND s.revoked_at IS NULL " +
+        "AND s.expires_at > now() AND s.idle_expires_at > now() " +
+        "AND s.mfa_verified_at > now() - interval '10 minutes'",
+        [hashOpaqueToken(actorToken)]
+      );
+      expect(actorVisibility.rows[0]?.user_id).toBe(actorId);
+      const directAudit = await runtimePool.query<{ id: string }>(
+        "INSERT INTO public.audit_logs " +
+        "(id, tenant_id, actor_user_id, action, resource_type, outcome) " +
+        "VALUES ($1, NULL, $2, 'integration.test.policy_check', 'platform_security', 'success') " +
+        "RETURNING id",
+        [randomUUID(), actorId]
+      );
+      expect(directAudit.rows).toHaveLength(1);
+
       app = await createApp();
       await blocker.query("BEGIN");
       await blocker.query("SELECT id FROM public.users WHERE id = $1 FOR UPDATE", [targetId]);
