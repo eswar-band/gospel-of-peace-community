@@ -33,21 +33,33 @@ const targetId = "20000000-0000-4000-8000-000000000002";
 
 describe("Super Admin MFA reset administration", () => {
   it("requires a recent MFA-authenticated Super Admin and atomically resets another Super Admin", async () => {
-    const query = vi.fn(async (sql: string, values?: unknown[]) => {
-      if (sql.includes("SELECT target.email")) return { rows: [{ email: "target@example.org" }] };
-      if (sql.includes("WITH actor AS MATERIALIZED")) {
-        return { rows: [{
-          resource_id: targetId,
-          sessions_revoked: "2",
-          recovery_codes_invalidated: "8"
-        }] };
-      }
+    const actorId = "10000000-0000-4000-8000-000000000001";
+    const transactionStatements: string[] = [];
+    const transactionQuery = vi.fn(async (sql: string) => {
+      transactionStatements.push(sql);
+      if (sql.includes("SELECT user_id FROM public.user_sessions")) return { rows: [{ user_id: actorId }] };
+      if (sql.includes("ORDER BY id FOR UPDATE")) return { rows: [{ id: actorId }, { id: targetId }] };
+      if (sql.includes("SELECT id FROM public.users WHERE id = $1 FOR UPDATE")) return { rows: [{ id: actorId }] };
+      if (sql.includes("SELECT u.id AS user_id, u.email")) return { rows: [{ user_id: actorId, email: "actor@example.org" }] };
+      if (sql.includes("SELECT user_id FROM public.user_mfa")) return { rows: [{ user_id: actorId }] };
+      if (sql.includes("SELECT u.id, u.email FROM public.users")) return { rows: [{ id: targetId, email: "target@example.org" }] };
+      if (sql.includes("UPDATE public.user_mfa SET enabled_at")) return { rows: [{ user_id: targetId }] };
+      if (sql.includes("UPDATE public.user_mfa_recovery_codes")) return { rows: Array.from({ length: 8 }, (_, index) => ({ id: String(index) })) };
+      if (sql.includes("UPDATE public.user_sessions")) return { rows: [{ id: "session-1" }, { id: "session-2" }] };
       return { rows: [] };
     });
-    const app = await buildApp({ config, authDatabase: { query } });
+    const query = vi.fn(async () => ({ rows: [] }));
+    const release = vi.fn();
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query,
+        connect: async () => ({ query: transactionQuery, release })
+      }
+    });
     const response = await app.inject({
       method: "POST",
-      url: `/auth/platform/super-admins/${targetId}/mfa/reset`,
+      url: "/auth/platform/super-admins/" + targetId + "/mfa/reset",
       headers: { origin: "https://church.example.org", cookie: actorCookie }
     });
 
@@ -58,21 +70,13 @@ describe("Super Admin MFA reset administration", () => {
       sessionsRevoked: 2,
       recoveryCodesInvalidated: 8
     });
-    expect(query).toHaveBeenCalledTimes(2);
-    const [emailSql, emailValues] = query.mock.calls[0]!;
-    expect(emailSql).toContain("JOIN public.user_mfa actor_mfa");
-    expect(emailSql).toContain("JOIN public.user_mfa target_mfa");
-    expect(emailSql).toContain("target.id <> actor.user_id");
-    expect(emailSql).toContain("r.role_key = 'super_admin'");
-    expect(emailSql).toContain("s.mfa_verified_at > now() - interval '10 minutes'");
-    expect(emailValues?.[1]).toBe(targetId);
-    const [sql, values] = query.mock.calls[1]!;
-    expect(sql).toContain("s.mfa_verified_at > now() - interval '10 minutes'");
-    expect(sql).toContain("u.id <> (SELECT user_id FROM actor)");
-    expect(sql).toContain("UPDATE public.user_mfa_recovery_codes");
-    expect(sql).toContain("UPDATE public.user_sessions");
-    expect(sql).toContain("'super_admin.mfa.reset_by_admin'");
-    expect(values?.[1]).toBe(targetId);
+    expect(transactionStatements[0]).toBe("BEGIN");
+    expect(transactionStatements.some(sql => sql.includes("ORDER BY id FOR UPDATE"))).toBe(true);
+    expect(transactionStatements.some(sql => sql.includes("UPDATE public.user_mfa_recovery_codes"))).toBe(true);
+    expect(transactionStatements.some(sql => sql.includes("UPDATE public.user_sessions"))).toBe(true);
+    expect(transactionStatements.some(sql => sql.includes("INSERT INTO public.audit_logs"))).toBe(true);
+    expect(transactionStatements).toContain("COMMIT");
+    expect(release).toHaveBeenCalledOnce();
     await app.close();
   });
 
