@@ -245,6 +245,9 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
            FROM target t WHERE s.user_id = t.id AND s.revoked_at IS NULL
          RETURNING s.id
        ),
+       -- Platform audit rows are intentionally hidden by tenant-scoped SELECT RLS.
+       -- Do not RETURNING from this INSERT; the statement remains atomic, while
+       -- the response below is derived from the reset CTEs instead.
        audit_event AS (
          INSERT INTO public.audit_logs
            (id, tenant_id, actor_user_id, action, resource_type, resource_id, outcome, metadata)
