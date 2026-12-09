@@ -667,7 +667,7 @@ describe("Super Admin MFA administrative recovery", () => {
 
     expect(response.statusCode).toBe(404);
     expect(response.json().error).toBe("MFA Reset Unavailable");
-    expect(transactionQuery).not.toHaveBeenCalledWith(expect.stringContaining("UPDATE public.user_mfa SET enabled_at"), expect.anything());
+    expect(transactionQuery.mock.calls.some(([sql]) => sql.includes("UPDATE public.user_mfa SET enabled_at"))).toBe(false);
     await app.close();
   });
 
