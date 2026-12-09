@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { withAuthTransaction, type AuthDatabase } from "./auth-service.js";
+import { withAuthTransaction, type AuthDatabase, type AuthTransactionClient } from "./auth-service.js";
 import { encryptSecurityEmailPayload } from "./email-outbox.js";
 import { createId } from "./auth-service.js";
 import { writePlatformAuditEvent } from "./audit.js";
@@ -13,6 +13,32 @@ export interface MfaRouteOptions {
   database?: AuthDatabase;
   encryptionKey?: string;
   emailOutboxEncryptionKey?: string;
+}
+
+async function requireSuperAdminInTransaction(client: AuthTransactionClient, token: string): Promise<{ userId: string; email: string } | null> {
+  // Resolve the owner first, then lock user -> session. This matches the lock order
+  // used by MFA reset and login, avoiding a session/user lock-order inversion.
+  const owner = await client.query<{ user_id: string }>(
+    "SELECT user_id FROM public.user_sessions WHERE token_hash = $1 LIMIT 1",
+    [hashOpaqueToken(token)]
+  );
+  const userId = owner.rows[0]?.user_id;
+  if (!userId) return null;
+  await client.query("SELECT id FROM public.users WHERE id = $1 FOR UPDATE", [userId]);
+  const result = await client.query<{ user_id: string; email: string }>(
+    "SELECT u.id AS user_id, u.email " +
+    "FROM public.user_sessions s JOIN public.users u ON u.id = s.user_id " +
+    "JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin' " +
+    "WHERE s.token_hash = $1 AND s.user_id = $2 AND s.revoked_at IS NULL " +
+    "AND s.expires_at > now() AND s.idle_expires_at > now() " +
+    "AND u.status = 'active' AND u.email_verified_at IS NOT NULL " +
+    "AND (NOT EXISTS (SELECT 1 FROM public.user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) " +
+    "OR s.mfa_verified_at > now() - interval '10 minutes') " +
+    "LIMIT 1 FOR UPDATE OF s",
+    [hashOpaqueToken(token), userId]
+  );
+  const user = result.rows[0];
+  return user ? { userId: user.user_id, email: user.email } : null;
 }
 
 async function requireSuperAdmin(database: AuthDatabase, cookie: string | undefined): Promise<{ userId: string; email: string } | null> {
@@ -34,11 +60,14 @@ async function requireSuperAdmin(database: AuthDatabase, cookie: string | undefi
 export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteOptions): Promise<void> {
   app.post("/auth/mfa/totp/enroll", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (!options.database || !options.encryptionKey) return reply.code(503).send({ error: "MFA Unavailable", message: "MFA encryption is not configured." });
+    const token = parseSessionCookie(request.headers.cookie);
     const admin = await requireSuperAdmin(options.database, request.headers.cookie);
-    if (!admin) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
+    if (!admin || !token) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
     const secret = generateTotpSecret();
     const encrypted = encryptTotpSecret(secret, options.encryptionKey);
-    await withAuthTransaction(options.database, async client => {
+    const enrollmentStarted = await withAuthTransaction(options.database, async client => {
+      const currentAdmin = await requireSuperAdminInTransaction(client, token);
+      if (!currentAdmin || currentAdmin.userId !== admin.userId) return false;
       await client.query(
         `WITH invalidated_codes AS (
            UPDATE public.user_mfa_recovery_codes SET used_at = now()
@@ -51,7 +80,9 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
            enabled_at = NULL, last_totp_counter = NULL, updated_at = now()`,
         [admin.userId, encrypted.ciphertext, encrypted.nonce, encrypted.tag]);
       await writePlatformAuditEvent(client, admin.userId, "super_admin.mfa.enrollment_started", "success");
+      return true;
     });
+    if (!enrollmentStarted) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
     return reply.send({
       secret,
       provisioningUri: totpProvisioningUri(secret, admin.email),
@@ -63,8 +94,9 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     const body = codeSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "Invalid Request", message: "Enter a valid six-digit authenticator code." });
     if (!options.database || !options.encryptionKey) return reply.code(503).send({ error: "MFA Unavailable", message: "MFA encryption is not configured." });
+    const token = parseSessionCookie(request.headers.cookie);
     const admin = await requireSuperAdmin(options.database, request.headers.cookie);
-    if (!admin) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
+    if (!admin || !token) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
     const stored = await options.database.query<{ secret_ciphertext: Buffer; secret_nonce: Buffer; secret_tag: Buffer; enabled_at: Date | null }>(
       "SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa WHERE user_id = $1 LIMIT 1", [admin.userId]);
     const row = stored.rows[0];
@@ -76,6 +108,17 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     if (matchedCounter === null) return reply.code(400).send({ error: "Invalid Code", message: "The authenticator code is invalid or expired." });
     const recoveryCodes = createRecoveryCodes();
     const activation = await withAuthTransaction(options.database, async client => {
+      const currentAdmin = await requireSuperAdminInTransaction(client, token);
+      if (!currentAdmin || currentAdmin.userId !== admin.userId) return null;
+      const currentFactor = await client.query<{ secret_ciphertext: Buffer; secret_nonce: Buffer; secret_tag: Buffer; enabled_at: Date | null }>(
+        "SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa WHERE user_id = $1 FOR UPDATE",
+        [admin.userId]
+      );
+      const currentRow = currentFactor.rows[0];
+      if (!currentRow || currentRow.enabled_at ||
+          !currentRow.secret_ciphertext.equals(row.secret_ciphertext) ||
+          !currentRow.secret_nonce.equals(row.secret_nonce) ||
+          !currentRow.secret_tag.equals(row.secret_tag)) return false;
       const result = await client.query<{ id: string }>(
         `WITH enabled AS (
            UPDATE public.user_mfa SET enabled_at = now(), last_totp_counter = $2, updated_at = now()
@@ -90,6 +133,7 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
       await writePlatformAuditEvent(client, admin.userId, "super_admin.mfa.enabled", "success", { recoveryCodesIssued: recoveryCodes.length });
       return true;
     });
+    if (activation === null) return reply.code(403).send({ error: "Forbidden", message: "An authenticated Super Admin session is required." });
     if (!activation) {
       return reply.code(409).send({ error: "MFA Enrollment Conflict", message: "MFA enrollment changed before confirmation completed." });
     }
