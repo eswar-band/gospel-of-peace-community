@@ -6,6 +6,7 @@ on:
       - feature/multi-tenant-architecture
     paths:
       - 'platform/database/**'
+      - 'backend/**'
       - '.github/workflows/postgresql-integration-tests.yml'
 
   pull_request:
@@ -92,3 +93,33 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 \
             -f platform/database/tests/rls-isolation.sql
+
+      - name: Create login role for backend integration tests
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gpc_test_app') THEN
+              EXECUTE 'CREATE ROLE gpc_test_app LOGIN INHERIT PASSWORD ''integration-only-password''';
+            END IF;
+          END
+          $;
+          ALTER ROLE gpc_test_app LOGIN INHERIT PASSWORD 'integration-only-password';
+          GRANT gpc_app_runtime TO gpc_test_app;
+          SQL
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+
+      - name: Run backend PostgreSQL integration tests
+        run: npm run test:postgres --prefix backend
+        env:
+          DATABASE_URL: postgresql://gpc_test_app:integration-only-password@localhost:5432/gpc_test
+          DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/gpc_test
