@@ -15,7 +15,7 @@ const config: BuildAppOptions["config"] = {
   nodeEnv: "test",
   host: "127.0.0.1",
   port: 3001,
-  logLevel: "silent",
+  logLevel: "error",
   databaseSsl: false,
   authPublicBaseUrl: "https://auth.integration.test",
   mfaEncryptionKey
@@ -58,12 +58,14 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
     await adminPool.query("SELECT 1");
     const result = await runtimePool.query<{
       current_user: string;
+      session_user: string;
       rolsuper: boolean;
       rolbypassrls: boolean;
     }>(
-      "SELECT current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user"
+      "SELECT current_user, session_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user"
     );
-    expect(result.rows[0]?.current_user).toBe("gpc_test_app");
+    expect(result.rows[0]?.current_user).toBe("gpc_app_runtime");
+    expect(result.rows[0]?.session_user).toBe("gpc_test_app");
     expect(result.rows[0]?.rolsuper).toBe(false);
     expect(result.rows[0]?.rolbypassrls).toBe(false);
   }, 20_000);
