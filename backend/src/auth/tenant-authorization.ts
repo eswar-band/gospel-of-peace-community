@@ -55,7 +55,11 @@ export async function resolveTenantAuthorization(
     if (platformRole.rows[0]) {
       const mfa = await client.query<{ enabled_at: Date | null }>(
         "SELECT enabled_at FROM public.user_mfa WHERE user_id = $1 LIMIT 1", [user.user_id]);
-      if (!mfa.rows[0]?.enabled_at || !user.mfa_verified_at) {
+      if (!mfa.rows[0]?.enabled_at || !user.mfa_verified_at ||
+          !(await client.query(
+            "SELECT 1 WHERE $1::timestamptz > now() - interval '10 minutes'",
+            [user.mfa_verified_at]
+          )).rows[0]) {
         await client.query("ROLLBACK");
         return { status: "forbidden" };
       }
@@ -63,7 +67,8 @@ export async function resolveTenantAuthorization(
     } else {
       const membership = await client.query<{ role_key: TenantRole }>(
         `SELECT role_key FROM public.tenant_memberships
-          WHERE user_id = $1 AND status = 'active' LIMIT 1`, [user.user_id]);
+          WHERE tenant_id = $1 AND user_id = $2 AND status = 'active' LIMIT 1`,
+        [tenant.tenantId, user.user_id]);
       const memberRole = membership.rows[0]?.role_key;
       if (memberRole !== "church_admin" && memberRole !== "member") {
         await client.query("ROLLBACK");
