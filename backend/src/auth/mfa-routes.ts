@@ -129,7 +129,22 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
            FROM enabled CROSS JOIN unnest($3::uuid[], $4::bytea[]) AS value(id, code_hash)
          RETURNING id`,
         [admin.userId, matchedCounter, recoveryCodes.map(() => newRecoveryCodeId()), recoveryCodes.map(hashRecoveryCode)]);
-      if (result.rows.length !== recoveryCodes.length) return false;
+      if (result.rows.length !== recoveryCodes.length) {
+        // A partial recovery-code set must never commit with an enabled factor.
+        throw new Error("MFA recovery-code creation was incomplete");
+      }
+      const verifiedSession = await client.query<{ id: string }>(
+        `UPDATE public.user_sessions
+            SET mfa_verified_at = now()
+          WHERE token_hash = $1 AND user_id = $2 AND revoked_at IS NULL
+          RETURNING id`,
+        [hashOpaqueToken(token), admin.userId]
+      );
+      if (!verifiedSession.rows[0]) {
+        // Force rollback of factor activation and recovery-code inserts if the
+        // authenticated session is no longer present.
+        throw new Error("MFA confirmation session is no longer active");
+      }
       await writePlatformAuditEvent(client, admin.userId, "super_admin.mfa.enabled", "success", { recoveryCodesIssued: recoveryCodes.length });
       return true;
     });
