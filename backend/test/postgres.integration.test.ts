@@ -272,7 +272,7 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
             cookie: "gpc_session=" + actorToken
           }
         });
-        await waitForBlockedQuery("FOR UPDATE OF u", "MFA reset waiting for target user lock");
+        await waitForBlockedQuery("WITH actor AS MATERIALIZED", "MFA reset waiting for target user lock");
         const loginRequest = app.inject({
           method: "POST",
           url: "/auth/login",
@@ -319,7 +319,7 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
           cookie: "gpc_session=" + actorToken
         }
       });
-      await waitForBlockedQuery("FOR UPDATE OF u", "MFA reset waiting behind login");
+      await waitForBlockedQuery("WITH actor AS MATERIALIZED", "MFA reset waiting behind login");
       await blocker.query("COMMIT");
       const [loginResponse, resetResponse] = await Promise.all([loginRequest, resetRequest]);
         expect(loginResponse.statusCode).toBe(200);
