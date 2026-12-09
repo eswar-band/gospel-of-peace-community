@@ -263,6 +263,9 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
       await blocker.query("BEGIN");
       await blocker.query("SELECT id FROM public.users WHERE id = $1 FOR UPDATE", [targetId]);
 
+      let loginResponse: Awaited<ReturnType<typeof app.inject>>;
+      let resetResponse: Awaited<ReturnType<typeof app.inject>>;
+
       if (resetLocksFirst) {
         const resetRequest = app.inject({
           method: "POST",
@@ -273,6 +276,7 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
           }
         });
         await waitForBlockedQuery("WITH actor AS MATERIALIZED", "MFA reset waiting for target user lock");
+
         const loginRequest = app.inject({
           method: "POST",
           url: "/auth/login",
@@ -285,70 +289,41 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
         });
         await waitForBlockedQuery("SELECT status, email_verified_at, password_hash", "login waiting behind MFA reset");
         await blocker.query("COMMIT");
-        const [resetResponse, loginResponse] = await Promise.all([resetRequest, loginRequest]);
-        expect(resetResponse.statusCode).toBe(200);
+        [resetResponse, loginResponse] = await Promise.all([resetRequest, loginRequest]);
+      } else {
+        // Queue login first behind the test-held row lock, then queue reset.
+        const loginRequest = app.inject({
+          method: "POST",
+          url: "/auth/login",
+          headers: { origin: "https://auth.integration.test" },
+          payload: {
+            email: "target-" + targetId + "@integration.test",
+            password,
+            totpCode: totpCode(targetSecret)
+          }
+        });
+        await waitForBlockedQuery("SELECT status, email_verified_at, password_hash", "login waiting for target user lock");
+
+        const resetRequest = app.inject({
+          method: "POST",
+          url: "/auth/platform/super-admins/" + targetId + "/mfa/reset",
+          headers: {
+            origin: "https://auth.integration.test",
+            cookie: "gpc_session=" + actorToken
+          }
+        });
+        await waitForBlockedQuery("WITH actor AS MATERIALIZED", "MFA reset waiting behind login");
+        await blocker.query("COMMIT");
+        [loginResponse, resetResponse] = await Promise.all([loginRequest, resetRequest]);
+      }
+
+      expect(resetResponse.statusCode).toBe(200);
+      if (resetLocksFirst) {
         expect(loginResponse.statusCode).toBe(401);
         expect(loginResponse.json().error).toBe("MFA Required");
-
-        const activeSessions = await adminPool.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM public.user_sessions " +
-          "WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()",
-          [targetId]
-        );
-        expect(Number(activeSessions.rows[0]?.count)).toBe(0);
-        return;
-      }
-
-      // Queue login first behind the test-held row lock, then start reset.
-      const loginRequest = app.inject({
-        method: "POST",
-        url: "/auth/login",
-        headers: { origin: "https://auth.integration.test" },
-        payload: {
-          email: "target-" + targetId + "@integration.test",
-          password,
-          totpCode: totpCode(targetSecret)
-        }
-      });
-      await waitForBlockedQuery("SELECT status, email_verified_at, password_hash", "login waiting for target user lock");
-      const resetRequest = app.inject({
-        method: "POST",
-        url: "/auth/platform/super-admins/" + targetId + "/mfa/reset",
-        headers: {
-          origin: "https://auth.integration.test",
-          cookie: "gpc_session=" + actorToken
-        }
-      });
-      await waitForBlockedQuery("WITH actor AS MATERIALIZED", "MFA reset waiting behind login");
-      await blocker.query("COMMIT");
-      const [loginResponse, resetResponse] = await Promise.all([loginRequest, resetRequest]);
+      } else {
         expect(loginResponse.statusCode).toBe(200);
-        expect(resetResponse.statusCode).toBe(200);
-        const activeSessions = await adminPool.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM public.user_sessions " +
-          "WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()",
-          [targetId]
-        );
-        expect(Number(activeSessions.rows[0]?.count)).toBe(0);
-        return;
       }
-
-      const loginRequest = app.inject({
-        method: "POST",
-        url: "/auth/login",
-        headers: { origin: "https://auth.integration.test" },
-        payload: {
-          email: "target-" + targetId + "@integration.test",
-          password,
-          totpCode: totpCode(targetSecret)
-        }
-      });
-      await waitForBlockedQuery("SELECT status, email_verified_at, password_hash", "login waiting behind MFA reset");
-      await blocker.query("COMMIT");
-      const [resetResponse, loginResponse] = await Promise.all([resetRequest, loginRequest]);
-      expect(resetResponse.statusCode).toBe(200);
-      expect(loginResponse.statusCode).toBe(401);
-      expect(loginResponse.json().error).toBe("MFA Required");
 
       const activeSessions = await adminPool.query<{ count: string }>(
         "SELECT count(*)::text AS count FROM public.user_sessions " +
