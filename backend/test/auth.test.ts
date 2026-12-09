@@ -420,13 +420,21 @@ describe("authentication routes", () => {
     const encrypted = encryptTotpSecret(secret, key);
     const query = vi.fn(async (sql: string) => {
       if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
-        return {
-          rows: [{
-            id: "admin-1", password_hash: passwordHash, status: "active",
-            email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(), locked_until: null,
-            secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
-          }]
-        };
+        return { rows: [{
+          id: "admin-1", password_hash: passwordHash, status: "active",
+          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(), locked_until: null,
+          secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+        }] };
+      }
+      if (sql.includes("SELECT status, email_verified_at, password_hash")) {
+        return { rows: [{ status: "active", email_verified_at: new Date(), password_hash: passwordHash }] };
+      }
+      if (sql.includes("SELECT EXISTS")) return { rows: [{ is_super_admin: true }] };
+      if (sql.includes("FROM public.user_mfa")) {
+        return { rows: [{
+          enabled_at: new Date(), secret_ciphertext: encrypted.ciphertext,
+          secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+        }] };
       }
       // No row means the counter is equal to or older than the stored counter.
       if (sql.includes("UPDATE public.user_mfa SET last_totp_counter")) return { rows: [] };
@@ -436,10 +444,7 @@ describe("authentication routes", () => {
       config: { ...config, mfaEncryptionKey: key },
       authDatabase: {
         query,
-        connect: async () => ({
-          query,
-          release: vi.fn()
-        })
+        connect: async () => ({ query, release: vi.fn() })
       }
     });
     const response = await app.inject({
@@ -473,20 +478,17 @@ describe("authentication routes", () => {
       transactionStatements.push(statements);
       const transactionQuery = vi.fn(async (sql: string) => {
         statements.push(sql);
-        if (currentTransaction === 1 && sql.includes("UPDATE public.user_mfa SET last_totp_counter")) {
-          return { rows: [{ user_id: "admin-1" }] };
-        }
-        if (currentTransaction === 2 && sql.includes("SELECT status, email_verified_at, password_hash")) {
+        if (currentTransaction === 1 && sql.includes("SELECT status, email_verified_at, password_hash")) {
           return { rows: [{ status: "active", email_verified_at: new Date(), password_hash: passwordHash }] };
         }
-        if (currentTransaction === 2 && sql.includes("SELECT EXISTS")) {
+        if (currentTransaction === 1 && sql.includes("SELECT EXISTS")) {
           return { rows: [{ is_super_admin: true }] };
         }
-        if (currentTransaction === 2 && sql.includes("FROM public.user_mfa")) {
+        if (currentTransaction === 1 && sql.includes("FROM public.user_mfa")) {
           // Simulate the reset committing before this login obtains the user lock.
           return { rows: [{ enabled_at: null, secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag }] };
         }
-        if (currentTransaction === 3 && sql.includes("INSERT INTO public.user_auth_security")) {
+        if (currentTransaction === 2 && sql.includes("INSERT INTO public.user_auth_security")) {
           return { rows: [{ locked_until: null, newly_locked: false }] };
         }
         return { rows: [] };
@@ -522,9 +524,9 @@ describe("authentication routes", () => {
 
     expect(response.statusCode).toBe(401);
     expect(response.json().error).toBe("MFA Required");
-    expect(transactionNumber).toBe(3);
-    expect(transactionStatements[1]?.some(sql => sql.includes("INSERT INTO public.user_sessions"))).toBe(false);
-    expect(transactionStatements[1]?.some(sql => sql.includes("UPDATE public.users SET last_login_at"))).toBe(false);
+    expect(transactionNumber).toBe(2);
+    expect(transactionStatements[0]?.some(sql => sql.includes("INSERT INTO public.user_sessions"))).toBe(false);
+    expect(transactionStatements[0]?.some(sql => sql.includes("UPDATE public.users SET last_login_at"))).toBe(false);
     await app.close();
   });
 
@@ -532,27 +534,41 @@ describe("authentication routes", () => {
     const passwordHash = await hashPassword("a-long-test-password-123");
     const key = Buffer.alloc(32, 9).toString("base64");
     const encrypted = encryptTotpSecret("JBSWY3DPEHPK3PXP", key);
-    const query = vi.fn(async (sql: string) => {
-      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
-        return {
-          rows: [{
-            id: "admin-1", password_hash: passwordHash, status: "active",
-            email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
-            secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
-          }]
-        };
+    const transactionStatements: string[] = [];
+    const transactionQuery = vi.fn(async (sql: string) => {
+      transactionStatements.push(sql);
+      if (sql.includes("SELECT status, email_verified_at, password_hash")) {
+        return { rows: [{ status: "active", email_verified_at: new Date(), password_hash: passwordHash }] };
+      }
+      if (sql.includes("SELECT EXISTS")) return { rows: [{ is_super_admin: true }] };
+      if (sql.includes("FROM public.user_mfa")) {
+        return { rows: [{
+          enabled_at: new Date(), secret_ciphertext: encrypted.ciphertext,
+          secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+        }] };
       }
       return { rows: [] };
     });
-    const release = vi.fn();
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return { rows: [{
+          id: "admin-1", password_hash: passwordHash, status: "active",
+          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
+          secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag
+        }] };
+      }
+      return { rows: [] };
+    });
+    const releases = [vi.fn(), vi.fn()];
+    let connections = 0;
 
     const app = await buildApp({
       config: { ...config, mfaEncryptionKey: key },
       authDatabase: {
         query,
         connect: async () => ({
-          query,
-          release
+          query: transactionQuery,
+          release: releases[connections++]!
         })
       }
     });
@@ -563,17 +579,13 @@ describe("authentication routes", () => {
     });
     expect(response.statusCode).toBe(401);
     expect(response.json().error).toBe("MFA Required");
-    expect(query).toHaveBeenCalledWith(
-      expect.stringContaining("INSERT INTO public.audit_logs"),
-      expect.any(Array)
-    );
-
-    expect(query).toHaveBeenCalledWith("BEGIN");
-    expect(query).toHaveBeenCalledWith("COMMIT");
-    expect(release).toHaveBeenCalledOnce();
+    expect(transactionStatements.some(sql => sql.includes("INSERT INTO public.audit_logs"))).toBe(true);
+    expect(transactionStatements).toContain("BEGIN");
+    expect(transactionStatements).toContain("COMMIT");
+    expect(connections).toBe(2);
+    expect(releases.every(release => release.mock.calls.length === 1)).toBe(true);
     await app.close();
   });
-
 });
 
 
