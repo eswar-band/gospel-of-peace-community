@@ -302,6 +302,13 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       const mfaEnabled = Boolean(currentMfa?.enabled_at);
       let mfaVerified = false;
 
+      // If the factor present during password verification was reset before
+      // this transaction acquired the user lock, do not downgrade this
+      // in-flight MFA login into an MFA-setup session.
+      if (user.is_super_admin && user.mfa_enabled_at && !mfaEnabled) {
+        return { ok: false as const, reason: "mfa" as const };
+      }
+
       if (isSuperAdmin && mfaEnabled) {
         const sameFactor = Boolean(
           user.mfa_enabled_at &&
