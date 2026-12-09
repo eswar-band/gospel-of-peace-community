@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
+import type { FastifyInstance } from "fastify";
 import { buildApp, type BuildAppOptions } from "../src/app.js";
 import { createOpaqueToken, hashOpaqueToken, hashPassword } from "../src/auth/auth-service.js";
 import { encryptTotpSecret, generateTotpSecret } from "../src/auth/totp.js";
@@ -263,7 +264,7 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
       await blocker.query("BEGIN");
       await blocker.query("SELECT id FROM public.users WHERE id = $1 FOR UPDATE", [targetId]);
 
-      let loginResponse: Awaited<ReturnType<typeof app.inject>>;
+      let loginResponse: Awaited<ReturnType<FastifyInstance["inject"]>>;
       let resetResponse: Awaited<ReturnType<typeof app.inject>>;
 
       if (resetLocksFirst) {
