@@ -96,18 +96,8 @@ jobs:
 
       - name: Create login role for backend integration tests
         run: |
-          psql -v ON_ERROR_STOP=1 <<'SQL'
-          DO $$
-          BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gpc_test_app') THEN
-              EXECUTE 'CREATE ROLE gpc_test_app LOGIN INHERIT PASSWORD ''integration-only-password''';
-            END IF;
-          END
-          $$;
-          ALTER ROLE gpc_test_app LOGIN INHERIT PASSWORD 'integration-only-password';
-          GRANT gpc_app_runtime TO gpc_test_app;
-          SQL
-
+          psql -v ON_ERROR_STOP=1 -c "CREATE ROLE gpc_test_app LOGIN INHERIT PASSWORD 'integration-only-password'"
+          psql -v ON_ERROR_STOP=1 -c "GRANT gpc_app_runtime TO gpc_test_app"
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
