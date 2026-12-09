@@ -265,7 +265,7 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
       await blocker.query("SELECT id FROM public.users WHERE id = $1 FOR UPDATE", [targetId]);
 
       let loginResponse: Awaited<ReturnType<FastifyInstance["inject"]>>;
-      let resetResponse: Awaited<ReturnType<typeof app.inject>>;
+      let resetResponse: Awaited<ReturnType<FastifyInstance["inject"]>>;
 
       if (resetLocksFirst) {
         const resetRequest = app.inject({
