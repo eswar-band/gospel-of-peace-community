@@ -60,6 +60,21 @@ $$;
 INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, action, resource_type, outcome)
 VALUES ('30000000-0000-4000-8000-000000000034', NULL,
         '10000000-0000-4000-8000-000000000011', 'test.platform_audit', 'platform_security', 'success');
+
+DO $
+BEGIN
+  BEGIN
+    INSERT INTO public.audit_logs (id, tenant_id, actor_user_id, action, resource_type, outcome)
+    VALUES ('30000000-0000-4000-8000-000000000035', NULL,
+            '20000000-0000-4000-8000-000000000022', 'test.platform_audit_denied',
+            'platform_security', 'success');
+    RAISE EXCEPTION 'A non-Super Admin unexpectedly inserted a platform audit row';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END
+$;
+
 SELECT set_config('app.tenant_id', '', true);
 DO $$
 DECLARE n integer;
