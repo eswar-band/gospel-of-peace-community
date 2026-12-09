@@ -176,6 +176,51 @@ describe("transactional MFA enrollment authorization", () => {
     await app.close();
   });
 
+  it("marks the current session MFA-verified atomically when enrollment is confirmed", async () => {
+    const secret = "JBSWY3DPEHPK3PXP";
+    const encrypted = encryptTotpSecret(secret, encryptionKey);
+    const transactionSql: string[] = [];
+    const transactionQuery = vi.fn(async (sql: string) => {
+      transactionSql.push(sql);
+      if (sql.includes("SELECT user_id FROM public.user_sessions")) return { rows: [{ user_id: adminId }] };
+      if (sql.includes("SELECT id FROM public.users")) return { rows: [{ id: adminId }] };
+      if (sql.includes("SELECT u.id AS user_id, u.email")) return { rows: [{ user_id: adminId, email: "admin@example.org" }] };
+      if (sql.includes("SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa WHERE user_id = $1 FOR UPDATE")) {
+        return { rows: [{ ...encrypted, enabled_at: null }] };
+      }
+      if (sql.includes("WITH enabled AS")) return { rows: Array.from({ length: 10 }, (_, index) => ({ id: String(index) })) };
+      if (sql.includes("UPDATE public.user_sessions") && sql.includes("mfa_verified_at = now()")) return { rows: [{ id: "session-1" }] };
+      return { rows: [] };
+    });
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.user_sessions s JOIN public.users u")) {
+        return { rows: [{ user_id: adminId, email: "admin@example.org" }] };
+      }
+      if (sql.includes("SELECT secret_ciphertext, secret_nonce, secret_tag, enabled_at FROM public.user_mfa")) {
+        return { rows: [{ ...encrypted, enabled_at: null }] };
+      }
+      return { rows: [] };
+    });
+    const app = await buildApp({
+      config: { ...config, mfaEncryptionKey: encryptionKey },
+      authDatabase: { query, connect: async () => ({ query: transactionQuery, release: vi.fn() }) }
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/mfa/totp/confirm",
+      headers: { origin: "https://church.example.org", cookie: actorCookie },
+      payload: { code: totpCode(secret) }
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().enabled).toBe(true);
+    expect(response.json().recoveryCodes).toHaveLength(10);
+    expect(transactionSql.some(sql => sql.includes("UPDATE public.user_sessions") && sql.includes("mfa_verified_at = now()"))).toBe(true);
+    expect(transactionSql.some(sql => sql.includes("INSERT INTO public.audit_logs"))).toBe(true);
+    expect(transactionSql).toContain("COMMIT");
+    await app.close();
+  });
+
   it("revalidates the session and confirms the unchanged pending factor within the activation transaction", async () => {
     const secret = "JBSWY3DPEHPK3PXP";
     const encrypted = encryptTotpSecret(secret, encryptionKey);
