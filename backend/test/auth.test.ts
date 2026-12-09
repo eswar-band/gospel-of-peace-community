@@ -460,6 +460,74 @@ describe("authentication routes", () => {
     await app.close();
   });
 
+  it("rejects an in-flight MFA login when an administrator reset the factor before session issuance", async () => {
+    const passwordHash = await hashPassword("a-long-test-password-123");
+    const key = Buffer.alloc(32, 9).toString("base64");
+    const secret = "JBSWY3DPEHPK3PXP";
+    const encrypted = encryptTotpSecret(secret, key);
+    let transactionNumber = 0;
+    const transactionStatements: string[][] = [];
+    const connect = async () => {
+      const currentTransaction = ++transactionNumber;
+      const statements: string[] = [];
+      transactionStatements.push(statements);
+      const transactionQuery = vi.fn(async (sql: string) => {
+        statements.push(sql);
+        if (currentTransaction === 1 && sql.includes("UPDATE public.user_mfa SET last_totp_counter")) {
+          return { rows: [{ user_id: "admin-1" }] };
+        }
+        if (currentTransaction === 2 && sql.includes("SELECT status, email_verified_at, password_hash")) {
+          return { rows: [{ status: "active", email_verified_at: new Date(), password_hash: passwordHash }] };
+        }
+        if (currentTransaction === 2 && sql.includes("SELECT EXISTS")) {
+          return { rows: [{ is_super_admin: true }] };
+        }
+        if (currentTransaction === 2 && sql.includes("FROM public.user_mfa")) {
+          // Simulate the reset committing before this login obtains the user lock.
+          return { rows: [{ enabled_at: null, secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag }] };
+        }
+        if (currentTransaction === 3 && sql.includes("INSERT INTO public.user_auth_security")) {
+          return { rows: [{ locked_until: null, newly_locked: false }] };
+        }
+        return { rows: [] };
+      });
+      return { query: transactionQuery, release: vi.fn() };
+    };
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM public.users u LEFT JOIN public.user_mfa")) {
+        return { rows: [{
+          id: "admin-1", email: "admin@example.org", password_hash: passwordHash, status: "active",
+          email_verified_at: new Date(), is_super_admin: true, mfa_enabled_at: new Date(),
+          secret_ciphertext: encrypted.ciphertext, secret_nonce: encrypted.nonce, secret_tag: encrypted.tag,
+          locked_until: null
+        }] };
+      }
+      return { rows: [] };
+    });
+    const app = await buildApp({
+      config: { ...config, mfaEncryptionKey: key },
+      authDatabase: { query, connect }
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      headers: { origin: "https://church.example.org" },
+      payload: {
+        email: "admin@example.org",
+        password: "a-long-test-password-123",
+        totpCode: currentTotpCode(secret, Date.now())
+      }
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error).toBe("MFA Required");
+    expect(transactionNumber).toBe(3);
+    expect(transactionStatements[1]?.some(sql => sql.includes("INSERT INTO public.user_sessions"))).toBe(false);
+    expect(transactionStatements[1]?.some(sql => sql.includes("UPDATE public.users SET last_login_at"))).toBe(false);
+    await app.close();
+  });
+
   it("requires a second factor when a Super Admin has enrolled MFA", async () => {
     const passwordHash = await hashPassword("a-long-test-password-123");
     const key = Buffer.alloc(32, 9).toString("base64");
