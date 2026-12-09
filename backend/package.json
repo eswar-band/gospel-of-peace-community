@@ -12,7 +12,8 @@
     "start": "node dist/server.js",
     "worker:email": "node dist/worker/email-outbox-worker.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:postgres": "vitest run test/postgres.integration.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.800.0",
