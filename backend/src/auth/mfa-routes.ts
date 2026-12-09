@@ -166,126 +166,108 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
     const actorToken = parseSessionCookie(request.headers.cookie);
     if (!actorToken) return reply.code(404).send({ error: "MFA Reset Unavailable", message: "The account is not eligible for this reset." });
 
-    // Prepare the encrypted notice before the atomic reset statement so the
-    // reset, audit event and durable notification enqueue commit together.
-    const targetEmailResult = await options.database.query<{ email: string }>(
-      `WITH actor AS MATERIALIZED (
-         SELECT u.id AS user_id
-           FROM public.user_sessions s
-           JOIN public.users u ON u.id = s.user_id
-           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
-           JOIN public.user_mfa actor_mfa ON actor_mfa.user_id = u.id AND actor_mfa.enabled_at IS NOT NULL
-          WHERE s.token_hash = $1 AND s.revoked_at IS NULL
-            AND s.expires_at > now() AND s.idle_expires_at > now()
-            AND s.mfa_verified_at > now() - interval '10 minutes'
-            AND u.status = 'active' AND u.email_verified_at IS NOT NULL
-          LIMIT 1
-       ),
-       target AS MATERIALIZED (
-         SELECT u.id, u.email
-           FROM public.users u
-           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
-           JOIN public.user_mfa target_mfa ON target_mfa.user_id = u.id AND target_mfa.enabled_at IS NOT NULL
-          WHERE u.id = $2 AND u.status = 'active'
-       )
-       SELECT target.email
-         FROM actor CROSS JOIN target
-        WHERE target.id <> actor.user_id
-        LIMIT 1`,
-      [hashOpaqueToken(actorToken), params.data.userId]
-    );
-    const targetEmail = targetEmailResult.rows[0]?.email;
-    const resetAt = new Date().toISOString();
-    const encryptedNotice = targetEmail && options.emailOutboxEncryptionKey
-      ? encryptSecurityEmailPayload({ type: "mfa_reset", email: targetEmail, resetAt }, options.emailOutboxEncryptionKey)
-      : null;
-    const notificationId = createId();
-    const dedupeKey = `mfa-reset:${params.data.userId}:${notificationId}`;
+    const reset = await withAuthTransaction(options.database, async client => {
+      // Resolve the actor first, then lock actor + target users in stable UUID
+      // order. Login, enrollment, confirmation and reset all lock user before
+      // session/factor rows, preventing lock-order inversions.
+      const owner = await client.query<{ user_id: string }>(
+        "SELECT user_id FROM public.user_sessions WHERE token_hash = $1 LIMIT 1",
+        [hashOpaqueToken(actorToken)]
+      );
+      const actorUserId = owner.rows[0]?.user_id;
+      if (!actorUserId || actorUserId === params.data.userId) return null;
 
-    // A single statement verifies recent MFA for the actor, locks an eligible
-    // different Super Admin, resets the target factor, consumes recovery codes,
-    // revokes sessions, writes the audit event and enqueues its encrypted alert.
-    const result = await options.database.query<{ resource_id: string; sessions_revoked: string; recovery_codes_invalidated: string }>(
-      `WITH actor AS MATERIALIZED (
-         SELECT u.id AS user_id
-           FROM public.user_sessions s
-           JOIN public.users u ON u.id = s.user_id
-           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
-           JOIN public.user_mfa actor_mfa ON actor_mfa.user_id = u.id AND actor_mfa.enabled_at IS NOT NULL
-          WHERE s.token_hash = $1 AND s.revoked_at IS NULL
-            AND s.expires_at > now() AND s.idle_expires_at > now()
-            AND s.mfa_verified_at > now() - interval '10 minutes'
-            AND u.status = 'active' AND u.email_verified_at IS NOT NULL
-          LIMIT 1
-       ),
-       target AS MATERIALIZED (
-         SELECT u.id
-           FROM public.users u
-           JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin'
-           JOIN public.user_mfa target_mfa ON target_mfa.user_id = u.id AND target_mfa.enabled_at IS NOT NULL
-          WHERE u.id = $2 AND u.id <> (SELECT user_id FROM actor)
-            AND u.status = 'active'
-          FOR UPDATE OF u
-       ),
-       reset_factor AS (
-         UPDATE public.user_mfa m
-            SET enabled_at = NULL, last_totp_counter = NULL, updated_at = now()
-           FROM target t WHERE m.user_id = t.id
-         RETURNING m.user_id
-       ),
-       invalidate_codes AS (
-         UPDATE public.user_mfa_recovery_codes c
-            SET used_at = now()
-           FROM target t WHERE c.user_id = t.id AND c.used_at IS NULL
-         RETURNING c.id
-       ),
-       revoke_sessions AS (
-         UPDATE public.user_sessions s
-            SET revoked_at = now()
-           FROM target t WHERE s.user_id = t.id AND s.revoked_at IS NULL
-         RETURNING s.id
-       ),
-       -- Platform audit rows are intentionally hidden by tenant-scoped SELECT RLS.
-       -- Do not RETURNING from this INSERT; the statement remains atomic, while
-       -- the response below is derived from the reset CTEs instead.
-       audit_event AS (
-         INSERT INTO public.audit_logs
-           (id, tenant_id, actor_user_id, action, resource_type, resource_id, outcome, metadata)
-         SELECT $3, NULL, actor.user_id, 'super_admin.mfa.reset_by_admin',
-                'platform_security', target.id::text, 'success',
-                jsonb_build_object(
-                  'sessionsRevoked', (SELECT count(*) FROM revoke_sessions),
-                  'recoveryCodesInvalidated', (SELECT count(*) FROM invalidate_codes)
-                )
-           FROM actor CROSS JOIN target
-          WHERE (SELECT count(*) FROM reset_factor) = 1
-       ),
-       queued_notice AS (
-         INSERT INTO public.email_outbox
-           (id, message_type, dedupe_key, payload_ciphertext, payload_nonce, payload_tag)
-         SELECT $4, 'mfa_reset', $5, $6, $7, $8
-           FROM actor CROSS JOIN target
-          WHERE $9::boolean AND (SELECT count(*) FROM reset_factor) = 1
-         ON CONFLICT (dedupe_key) DO NOTHING
-       )
-       SELECT target.id::text AS resource_id,
-              (SELECT count(*)::text FROM revoke_sessions) AS sessions_revoked,
-              (SELECT count(*)::text FROM invalidate_codes) AS recovery_codes_invalidated
-         FROM actor CROSS JOIN target
-        WHERE (SELECT count(*) FROM reset_factor) = 1`,
-      [
-        hashOpaqueToken(actorToken), params.data.userId, createId(), notificationId, dedupeKey,
-        encryptedNotice?.ciphertext ?? null, encryptedNotice?.nonce ?? null,
-        encryptedNotice?.tag ?? null, Boolean(encryptedNotice)
-      ]
-    );
-    const reset = result.rows[0];
+      const lockedUsers = await client.query<{ id: string }>(
+        "SELECT id FROM public.users WHERE id = $1 OR id = $2 ORDER BY id FOR UPDATE",
+        [actorUserId, params.data.userId]
+      );
+      if (lockedUsers.rows.length !== 2) return null;
+
+      const actor = await requireSuperAdminInTransaction(client, actorToken);
+      if (!actor || actor.userId !== actorUserId) return null;
+      const actorFactor = await client.query<{ user_id: string }>(
+        "SELECT user_id FROM public.user_mfa WHERE user_id = $1 AND enabled_at IS NOT NULL LIMIT 1",
+        [actorUserId]
+      );
+      if (!actorFactor.rows[0]) return null;
+
+      const targetResult = await client.query<{ id: string; email: string }>(
+        "SELECT u.id, u.email FROM public.users u " +
+        "JOIN public.platform_user_roles r ON r.user_id = u.id AND r.role_key = 'super_admin' " +
+        "JOIN public.user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL " +
+        "WHERE u.id = $1 AND u.status = 'active' LIMIT 1",
+        [params.data.userId]
+      );
+      const target = targetResult.rows[0];
+      if (!target) return null;
+
+      const resetFactor = await client.query<{ user_id: string }>(
+        "UPDATE public.user_mfa SET enabled_at = NULL, last_totp_counter = NULL, updated_at = now() " +
+        "WHERE user_id = $1 AND enabled_at IS NOT NULL RETURNING user_id",
+        [target.id]
+      );
+      if (!resetFactor.rows[0]) return null;
+
+      // These are separate statements intentionally: after waiting for the
+      // target user lock, this statement gets a fresh READ COMMITTED snapshot
+      // and sees a login session committed while the reset was waiting.
+      const invalidatedCodes = await client.query<{ id: string }>(
+        "UPDATE public.user_mfa_recovery_codes SET used_at = now() " +
+        "WHERE user_id = $1 AND used_at IS NULL RETURNING id",
+        [target.id]
+      );
+      const revokedSessions = await client.query<{ id: string }>(
+        "UPDATE public.user_sessions SET revoked_at = now() " +
+        "WHERE user_id = $1 AND revoked_at IS NULL RETURNING id",
+        [target.id]
+      );
+
+      const auditMetadata = {
+        sessionsRevoked: revokedSessions.rows.length,
+        recoveryCodesInvalidated: invalidatedCodes.rows.length
+      };
+      await writePlatformAuditEvent(
+        client,
+        actor.userId,
+        "super_admin.mfa.reset_by_admin",
+        "success",
+        auditMetadata
+      );
+
+      if (options.emailOutboxEncryptionKey) {
+        const resetAt = new Date().toISOString();
+        const encryptedNotice = encryptSecurityEmailPayload(
+          { type: "mfa_reset", email: target.email, resetAt },
+          options.emailOutboxEncryptionKey
+        );
+        const notificationId = createId();
+        const dedupeKey = "mfa-reset:" + target.id + ":" + notificationId;
+        await client.query(
+          "INSERT INTO public.email_outbox " +
+          "(id, message_type, dedupe_key, payload_ciphertext, payload_nonce, payload_tag) " +
+          "VALUES ($1, 'mfa_reset', $2, $3, $4, $5) ON CONFLICT (dedupe_key) DO NOTHING",
+          [
+            notificationId,
+            dedupeKey,
+            encryptedNotice.ciphertext,
+            encryptedNotice.nonce,
+            encryptedNotice.tag
+          ]
+        );
+      }
+
+      return {
+        resourceId: target.id,
+        sessionsRevoked: revokedSessions.rows.length,
+        recoveryCodesInvalidated: invalidatedCodes.rows.length
+      };
+    });
     if (!reset) return reply.code(404).send({ error: "MFA Reset Unavailable", message: "The account is not eligible for this reset." });
     return reply.send({
       reset: true,
-      userId: reset.resource_id,
-      sessionsRevoked: Number(reset.sessions_revoked),
-      recoveryCodesInvalidated: Number(reset.recovery_codes_invalidated),
+      userId: reset.resourceId,
+      sessionsRevoked: reset.sessionsRevoked,
+      recoveryCodesInvalidated: reset.recoveryCodesInvalidated,
       message: "MFA was reset. The account must sign in again and enroll a new authenticator before platform access is restored."
     });
   });
