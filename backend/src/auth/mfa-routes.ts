@@ -256,20 +256,20 @@ export async function registerMfaRoutes(app: FastifyInstance, options: MfaRouteO
                 )
            FROM actor CROSS JOIN target
           WHERE (SELECT count(*) FROM reset_factor) = 1
-         RETURNING resource_id,
-                   (metadata->>'sessionsRevoked') AS sessions_revoked,
-                   (metadata->>'recoveryCodesInvalidated') AS recovery_codes_invalidated
        ),
        queued_notice AS (
          INSERT INTO public.email_outbox
            (id, message_type, dedupe_key, payload_ciphertext, payload_nonce, payload_tag)
          SELECT $4, 'mfa_reset', $5, $6, $7, $8
-           FROM audit_event
-          WHERE $9::boolean
+           FROM actor CROSS JOIN target
+          WHERE $9::boolean AND (SELECT count(*) FROM reset_factor) = 1
          ON CONFLICT (dedupe_key) DO NOTHING
-         RETURNING id
        )
-       SELECT resource_id, sessions_revoked, recovery_codes_invalidated FROM audit_event`,
+       SELECT target.id::text AS resource_id,
+              (SELECT count(*)::text FROM revoke_sessions) AS sessions_revoked,
+              (SELECT count(*)::text FROM invalidate_codes) AS recovery_codes_invalidated
+         FROM actor CROSS JOIN target
+        WHERE (SELECT count(*) FROM reset_factor) = 1`,
       [
         hashOpaqueToken(actorToken), params.data.userId, createId(), notificationId, dedupeKey,
         encryptedNotice?.ciphertext ?? null, encryptedNotice?.nonce ?? null,
