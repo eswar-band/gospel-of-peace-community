@@ -273,13 +273,31 @@ describe.skipIf(!enabled)("real PostgreSQL integration and concurrency", () => {
         [hashOpaqueToken(actorToken)]
       );
       expect(actorVisibility.rows[0]?.user_id).toBe(actorId);
-      const directAudit = await runtimePool.query<{ id: string }>(
-        "INSERT INTO public.audit_logs " +
-        "(id, tenant_id, actor_user_id, action, resource_type, outcome) " +
-        "VALUES ($1, NULL, $2, 'integration.test.policy_check', 'platform_security', 'success') " +
-        "RETURNING id",
-        [randomUUID(), actorId]
+      const policyState = await runtimePool.query(
+        "SELECT policyname, permissive, roles, cmd, with_check " +
+        "FROM pg_policies WHERE schemaname = 'public' AND tablename = 'audit_logs' ORDER BY policyname"
       );
+      const policyEvaluation = await runtimePool.query(
+        "SELECT NULL::uuid IS NULL AS tenant_ok, $1::uuid IS NOT NULL AS actor_ok, " +
+        "EXISTS (SELECT 1 FROM public.platform_user_roles r " +
+        "WHERE r.user_id = $1 AND r.role_key = 'super_admin') AS role_ok",
+        [actorId]
+      );
+      let directAudit;
+      try {
+        directAudit = await runtimePool.query<{ id: string }>(
+          "INSERT INTO public.audit_logs " +
+          "(id, tenant_id, actor_user_id, action, resource_type, outcome) " +
+          "VALUES ($1, NULL, $2, 'integration.test.policy_check', 'platform_security', 'success') " +
+          "RETURNING id",
+          [randomUUID(), actorId]
+        );
+      } catch (error) {
+        throw new Error(
+          "Platform audit policy diagnostic: " +
+          JSON.stringify({ policies: policyState.rows, evaluation: policyEvaluation.rows, error: String(error) })
+        );
+      }
       expect(directAudit.rows).toHaveLength(1);
 
       app = await createApp();
