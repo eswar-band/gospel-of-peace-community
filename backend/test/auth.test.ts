@@ -119,7 +119,20 @@ describe("authentication routes", () => {
       }
       return { rows: [] };
     });
-    const app = await buildApp({ config, authDatabase: { query } });
+    const transactionQuery = vi.fn(async (sql: string) => {
+      if (sql.includes("SELECT status, email_verified_at, password_hash")) {
+        return { rows: [{ status: "active", email_verified_at: new Date(), password_hash: passwordHash }] };
+      }
+      if (sql.includes("SELECT EXISTS")) return { rows: [{ is_super_admin: false }] };
+      return { rows: [] };
+    });
+    const app = await buildApp({
+      config,
+      authDatabase: {
+        query,
+        connect: async () => ({ query: transactionQuery, release: vi.fn() })
+      }
+    });
     const response = await app.inject({
       method: "POST",
       url: "/auth/login",
@@ -130,6 +143,18 @@ describe("authentication routes", () => {
     expect(response.headers["set-cookie"]).toContain("gpc_session=");
     expect(response.headers["set-cookie"]).toContain("HttpOnly");
     expect(response.headers["set-cookie"]).toContain("SameSite=Lax");
+    expect(transactionQuery).toHaveBeenCalledWith(
+      expect.stringContaining("FROM public.users"),
+      ["user-1"]
+    );
+    expect(transactionQuery).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO public.user_sessions"),
+      expect.any(Array)
+    );
+    expect(transactionQuery).toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE public.users SET last_login_at"),
+      ["user-1"]
+    );
     await app.close();
   });
   it("records failed password attempts and applies a bounded account lockout", async () => {
